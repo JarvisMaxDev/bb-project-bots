@@ -10,12 +10,12 @@ A BB plugin that gives every project its own bot, adds coordinator bots that wor
 
 | | |
 |---|---|
-| **Project Bots** | One bot per BB project, with its own avatar, identity (SOUL) and durable memory. |
-| **Coordinator bots** | Bots that aren't tied to a project. They delegate to project bots instead of editing code. |
+| **Coordinator bots** | Root bots that delegate across projects and can optionally adopt project bots as children in a tree. |
+| **Project Bots** | One bot per BB project (auto-created), with its own avatar, identity (SOUL), optional `export`, and durable memory. |
+| **Thread bots** | Single-thread role bots (Reviewer, Lander, …) with their own memory, `childThreads` toggle, and optional `export` injected into sibling threads. |
 | **`message()`** | One tool for prose to the user, decision questions, and bot-to-bot or thread-to-thread messages. |
 | **Inbox** | A queue of open questions from every bot, plus inline answer cards in each thread. |
-| **Special threads** | Promote a thread to a named role (Reviewer, Lander, …) that its sibling threads know how to reach. |
-| **Dream Mode** | Background memory consolidation for each bot. |
+| **Dream Mode** | A sleepy-moon Dream bot per root bot that consolidates memory strictly within each project. |
 | **Lifecycle** | Idle threads settle automatically. Optional auto-archive and auto-delete. |
 
 ## Asking you questions: `message()` and the Inbox
@@ -70,20 +70,36 @@ The **Inbox** nav panel (also reachable from the yellow sidebar badge or the com
 - Drafts are saved per message, so you can leave and come back.
 - *Resolved today* keeps a short history.
 
-## Bots
+## Bots & Trees
 
-### Project Bots (one per project)
-
-- Every standard BB project gets a bot automatically. It shows a deterministic generated avatar. When the project spans hosts, a host pill appears in front of the name.
-- The first time you open a thread in the project, the bot's file is created at `~/.bb/project-bots/<sha256(projectPath)[0:6]>.md`.
-  - Frontmatter stores appearance (`color`, `shape`, `expression`, `motion`), `name`, `role`, `soul`, `projectId` and `projectPath`.
-  - The body is durable memory (`## Facts`, `## Lessons`, `## Preferences`), managed with the `update_memory_state` tool (`fact`, `lesson`, `preference`, `add`, `append`, `forget`, `replace`, `read`).
-  - Memory entries carry `[date | confidence]` tags. Stale entries are flagged so agents verify them against the code before relying on them.
+There are three bot kinds, arranged in a tree up to three levels deep (**Coordinator → Project → Thread**):
 
 ### Coordinator bots
 
-- Not tied to any project. Each one lives in `~/.bb/project-bots/unaffiliated/<botId>/bot.md`.
-- Coordinate only: they don't edit repositories. They find other bots and delegate to them with `list_bots`, `inspect_bot` and `message({ to, text })`.
+- Root bots stored in `~/.bb/project-bots/coordinators/<botId>/bot.md` (legacy `unaffiliated/` bots are read automatically).
+- Optionally adopt project bots as children by dragging a project bot onto a coordinator (or picking a Parent in the bot editor). Adopted projects render nested under their coordinator.
+- Coordinate only: they don't edit repositories. They delegate to their child project bots and other coordinators via `list_bots`, `inspect_bot` and `message({ to, text })`.
+
+### Project Bots (one per project)
+
+- Every standard BB project gets a bot automatically, either at the root or nested under a coordinator. When a project spans hosts, a host pill appears in front of the name.
+- On first thread entry, the bot's file is created at `~/.bb/project-bots/<sha256(projectPath)[0:6]>.md`.
+  - Frontmatter stores `kind`, `name`, `role`, optional `parentId`, `childThreads`, `dream` (`on` | `off`), optional `export`, appearance (`color`, `shape`, `expression`, `motion`), `soul`, `projectId` and `projectPath`.
+  - The body is durable memory (`## Facts`, `## Lessons`, `## Preferences`), managed with `update_memory_state`.
+  - Memory entries carry `[date | confidence]` tags. Stale entries are flagged so agents verify them against the code before relying on them.
+
+### Thread bots
+
+<p align="center">
+  <img src="docs/screenshots/special.png" alt="Unified bot editor editing the Reviewer thread bot with role, childThreads toggle, Dream toggle, export, and SOUL" width="520">
+</p>
+
+Promote any thread of a project bot to a **Thread bot** (`~/.bb/project-bots/threads/<id>.md`), or create one from the project bot's **+** button. Presets: **Reviewer**, **Lander**, **Deployer**, **Design Reviewer**, **Critic**.
+
+- **Owns one thread** (plus optional child threads). Toggle **Work through child threads** (`childThreads`) per bot — off by default for Reviewer/Lander so their prompt tells them to work directly in-thread.
+- **Optional `export`:** injected into every other thread on the same project (capped at 600 characters per export), e.g. *"All merges to main go through Lander."*
+- **Routing by name or role:** `message({ to: "Reviewer", text })` reaches the thread bot directly within the same project. Cross-project calls are rejected, and ambiguous names error instead of guessing.
+- Thread bots and Dream bots automatically stay at the end of their parent bot's thread list and never auto-settle. Archiving the thread archives the thread bot while keeping its memory; unarchiving restores it.
 
 ### Sidebar
 
@@ -92,28 +108,14 @@ The **Inbox** nav panel (also reachable from the yellow sidebar badge or the com
 - Drag a thread to reorder it, or use *Move to top / up / down* in its context menu. New conversations always appear above your saved order.
 - **Personal chats** sit in a collapsible *Chats* section at the bottom.
 
-## Special threads
-
-<p align="center">
-  <img src="docs/screenshots/special.png" alt="Edit Special thread dialog with name, icon, accent, standing instruction, and role prompt" width="520">
-</p>
-
-Promote any thread of a bot to a named role, or start a new one from the bot's **+** button. Presets: **Reviewer**, **Lander**, **Deployer**, **Design Reviewer**, **Critic**.
-
-- **Standing instruction.** Added to the system prompt of every *other* thread of that bot, e.g. *"Before landing non-trivial changes, message Reviewer with your branch and a summary."*
-- **Role prompt.** Added only to the Special thread itself.
-- **Routing by name.** `message({ to: "Reviewer", text })` reaches the right thread. Names are unique per bot (case-insensitive). If a name also matches a bot, the call returns an error instead of guessing.
-- Special threads stay at the top of the bot's list with a colored icon and never auto-settle.
-  - Archiving one demotes it.
-  - Promoting never renames the underlying BB thread.
-
 ## Dream Mode
 
-Dream Mode periodically consolidates each bot's recent conversations into its memory:
+Dream Mode periodically consolidates each active bot's recent conversations into its memory:
 
-- It runs as **one visible `🌙 Dream Mode` thread** under the top coordinator. It resets its context between bots and keeps the transcript.
-- Configure it with the moon button in the sidebar header (provider, model, interval).
-- Run it on demand with `bb project-bots dream <bot>`.
+- Runs as a dedicated **Dream thread bot** (sleepy moon avatar, `dream: off`, no `export`) **per root bot** (each coordinator and each root project bot).
+- Visits every active bot in that root's tree that hasn't set `dream: off`.
+- **No cross-project leakage:** context is cleared on every project switch (`clearContext`), same-project memories are supplied once per project group, and Dream writes **memory only** (never exports or SOUL).
+- Configure provider, model, and cadence with the moon button in the sidebar header, or run on demand with `bb project-bots dream <bot>`.
 
 ## Lifecycle settings
 

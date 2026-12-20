@@ -64,12 +64,13 @@ describe("runLifecycleSweep", () => {
   it("auto-archives settled threads past threshold while sparing newest, pinned, busy, and Special threads", async () => {
     const store = createBotStore(mkdtempSync(join(tmpdir(), "pb-life-")));
     const now = 1_800_000_000_000;
-    store.setSpecialThread({
+    store.createThreadBot({
       threadId: "thr_special",
-      botId: "projbot_1",
+      parentId: "projbot_1",
       name: "Reviewer",
+      role: "Reviewer",
       icon: "shield",
-      instruction: "Review changes",
+      export: "Review changes",
     });
 
     const { bb, archive } = makeFakeBb({

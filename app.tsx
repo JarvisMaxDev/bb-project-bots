@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   definePluginApp,
@@ -23,21 +23,21 @@ import {
 import {
   INBOX_REALTIME_CHANNEL,
   rpcContract,
+  type AutomatedProjectSummaryDto,
   type BotRecordDto,
   type DreamConfigDto,
   type DreamStateSummaryDto,
   type InboxMessage,
   type PluginSettingsDto,
   type ReplyInput,
-  type SpecialThreadDto,
 } from "./contract";
+import { AutomatedThreadsDialog } from "./components/automated-threads-dialog";
 import { BotEditorDialog, type BotEditorTarget } from "./components/bot-editor-dialog";
-import { DreamSettingsDialog } from "./components/dream-settings-dialog";
+import { BotIcon } from "./components/bot-icon";
 import { InboxPage } from "./components/inbox-page";
 import { MessageCard } from "./components/inbox-message-card";
 import { SidebarBotIcon } from "./components/sidebar-bot-icon";
 import { SidebarConversationStatus } from "./components/sidebar-conversation-status";
-import { SpecialThreadDialog, type SpecialThreadDialogTarget } from "./components/special-thread-dialog";
 import { SpecialThreadBadgeIcon } from "./components/special-thread-icon";
 import { ThreadBotInfoSection } from "./components/thread-bot-badge";
 import { useInboxStore } from "./lib/inbox-store";
@@ -59,8 +59,9 @@ function isThreadBusy(thread: PluginSidebarThread): boolean {
 function useSidebarState() {
   const rpc = useRpc<typeof rpcContract>();
   const [state, setState] = useState<{
+    coordinators: BotRecordDto[];
     projectBots: BotRecordDto[];
-    unaffiliatedBots: BotRecordDto[];
+    threadBots: BotRecordDto[];
     hosts: Array<{ id: string; name: string; connected: boolean }>;
     personalProjectId: string;
     threadBindings: Array<{ threadId: string; botId: string }>;
@@ -70,15 +71,15 @@ function useSidebarState() {
     settledBotIds: string[];
     settledThreads: Array<{ threadId: string; settledAt: number }>;
     threadOrder: Array<{ botId: string; threadIds: string[] }>;
-    specialThreads: SpecialThreadDto[];
     settings: PluginSettingsDto;
     dreamConfig: DreamConfigDto;
-    dreamThreadId: string | null;
     dreamStates: DreamStateSummaryDto[];
+    automatedSummary: AutomatedProjectSummaryDto[];
     rootDir: string;
   }>({
+    coordinators: [],
     projectBots: [],
-    unaffiliatedBots: [],
+    threadBots: [],
     hosts: [],
     personalProjectId: "",
     threadBindings: [],
@@ -88,7 +89,6 @@ function useSidebarState() {
     settledBotIds: [],
     settledThreads: [],
     threadOrder: [],
-    specialThreads: [],
     settings: {
       autoSettle: true,
       autoSettleAfterHours: 72,
@@ -102,8 +102,8 @@ function useSidebarState() {
       autoDeleteProjectsAfterDays: 30,
     },
     dreamConfig: { enabled: false, providerId: "", model: "", intervalMinutes: 60 },
-    dreamThreadId: null,
     dreamStates: [],
+    automatedSummary: [],
     rootDir: "",
   });
   const [loaded, setLoaded] = useState(false);
@@ -151,7 +151,7 @@ function ThreadTreeItem({
   activeAncestors,
   showHostPill = false,
   settled = false,
-  special = null,
+  threadBot = null,
   canReorder = false,
   isFirst = false,
   isLast = false,
@@ -161,8 +161,9 @@ function ThreadTreeItem({
   onDropThread,
   onDragEndThread,
   onMoveThread,
-  onPromoteSpecial,
-  onDemoteSpecial,
+  onPromoteThreadBot,
+  onEditThreadBot,
+  onDemoteThreadBot,
   onToggleThreadSettle,
   onSelect,
   depth = 0,
@@ -173,7 +174,7 @@ function ThreadTreeItem({
   activeAncestors: Set<string>;
   showHostPill?: boolean;
   settled?: boolean;
-  special?: SpecialThreadDto | null;
+  threadBot?: BotRecordDto | null;
   canReorder?: boolean;
   isFirst?: boolean;
   isLast?: boolean;
@@ -183,16 +184,18 @@ function ThreadTreeItem({
   onDropThread?: (targetThreadId: string, edge: "before" | "after") => void;
   onDragEndThread?: () => void;
   onMoveThread?: (threadId: string, direction: "top" | "up" | "down") => void;
-  onPromoteSpecial?: (thread: PluginSidebarThread) => void;
-  onDemoteSpecial?: (threadId: string) => void;
+  onPromoteThreadBot?: (thread: PluginSidebarThread) => void;
+  onEditThreadBot?: (bot: BotRecordDto) => void;
+  onDemoteThreadBot?: (botId: string) => void;
   onToggleThreadSettle?: (threadId: string, currentlySettled: boolean) => void;
   onSelect: (threadId: string, split: boolean) => void;
   depth?: number;
 }) {
   const children = childrenByParent.get(thread.id) ?? [];
-  const [expanded, setExpanded] = useState(() => activeAncestors.has(thread.id));
+  const [expanded, setExpanded] = useState(true);
   const isSelected = thread.id === activeThreadId;
   const busy = isThreadBusy(thread);
+  const isDream = threadBot?.systemRole === "dream";
 
   useEffect(() => {
     if (activeAncestors.has(thread.id)) setExpanded(true);
@@ -200,27 +203,38 @@ function ThreadTreeItem({
 
   const inlineActions = useMemo<PluginThreadActionsInlineItem[]>(() => {
     const items: PluginThreadActionsInlineItem[] = [];
-    if (depth === 0 && onPromoteSpecial) {
+    if (depth === 0 && threadBot && onEditThreadBot) {
       items.push({
-        key: "special-promote",
+        key: "thread-bot-edit",
         group: "0_special",
         action: {
-          label: special ? "Edit Special thread…" : "Promote to Special thread…",
-          detail: special ? special.name : "Inject a standing skill into sibling threads",
+          label: isDream ? "Inspect Dream bot…" : "Edit thread bot…",
+          detail: threadBot.role || threadBot.name,
           icon: "Sparkles",
-          run: () => onPromoteSpecial(thread),
+          run: () => onEditThreadBot(threadBot),
+        },
+      });
+    } else if (depth === 0 && !threadBot && onPromoteThreadBot) {
+      items.push({
+        key: "thread-bot-promote",
+        group: "0_special",
+        action: {
+          label: "Promote to thread bot…",
+          detail: "Give this thread its own role, memory, and optional export",
+          icon: "Sparkles",
+          run: () => onPromoteThreadBot(thread),
         },
       });
     }
-    if (depth === 0 && special && onDemoteSpecial) {
+    if (depth === 0 && threadBot && !isDream && onDemoteThreadBot) {
       items.push({
-        key: "special-demote",
+        key: "thread-bot-demote",
         group: "0_special",
         action: {
-          label: "Demote from Special thread",
+          label: "Demote thread bot",
           icon: "X",
           variant: "destructive",
-          run: () => onDemoteSpecial(thread.id),
+          run: () => onDemoteThreadBot(threadBot.id),
         },
       });
     }
@@ -261,12 +275,14 @@ function ThreadTreeItem({
   }, [
     canReorder,
     depth,
+    isDream,
     isFirst,
     isLast,
-    onDemoteSpecial,
+    onDemoteThreadBot,
+    onEditThreadBot,
     onMoveThread,
-    onPromoteSpecial,
-    special,
+    onPromoteThreadBot,
+    threadBot,
     thread,
   ]);
 
@@ -305,14 +321,14 @@ function ThreadTreeItem({
           onDragEnd={() => onDragEndThread?.()}
           className={`pb-thread-row group flex items-center gap-1 rounded-md px-1.5 py-1 text-xs hover:bg-accent/50${
             settled ? " opacity-70 hover:opacity-100" : ""
-          }${special ? " pb-special-thread-row" : ""}`}
+          }${threadBot ? " pb-special-thread-row" : ""}`}
           style={{
-            paddingLeft: `${depth * 14 + 8}px`,
-            ...(special
+            paddingLeft: depth === 0 ? "8px" : "6px",
+            ...(threadBot
               ? {
                   backgroundColor: isSelected
                     ? undefined
-                    : `${special.color ?? "#f59e0b"}10`,
+                    : `${threadBot.avatar.color ?? "#f59e0b"}12`,
                 }
               : undefined),
           }}
@@ -341,8 +357,14 @@ function ThreadTreeItem({
               onSelect(thread.id, e.metaKey || e.ctrlKey);
             }}
           >
-            {special ? (
-              <SpecialThreadBadgeIcon icon={special.icon} color={special.color} size="sm" />
+            {threadBot ? (
+              isDream || !threadBot.icon ? (
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <BotIcon avatar={threadBot.avatar} size={16} working={busy} />
+                </span>
+              ) : (
+                <SpecialThreadBadgeIcon icon={threadBot.icon} color={threadBot.avatar.color} size="sm" />
+              )
             ) : (
               <span className="flex size-4 shrink-0 items-center justify-center">
                 <SidebarConversationStatus thread={thread} />
@@ -358,19 +380,23 @@ function ThreadTreeItem({
             ) : null}
             <span
               className={`min-w-0 flex-1 truncate text-[12px] ${
-                special ? "font-semibold text-foreground" : "text-foreground"
+                threadBot ? "font-semibold text-foreground" : "text-foreground"
               }`}
-              title={special ? `${special.name} · Special thread` : undefined}
+              title={
+                threadBot
+                  ? `${threadBot.name}${threadBot.role && threadBot.role !== threadBot.name ? ` · ${threadBot.role}` : ""} · ${isDream ? "Dream bot" : "Thread bot"}`
+                  : undefined
+              }
             >
-              {special ? special.name : <ThreadTitle threadId={thread.id} />}
+              {threadBot ? threadBot.name : <ThreadTitle threadId={thread.id} />}
             </span>
-            {special && (busy || thread.isUnread) ? (
+            {threadBot && (busy || thread.isUnread) ? (
               <span className="flex size-3.5 shrink-0 items-center justify-center">
                 <SidebarConversationStatus thread={thread} />
               </span>
             ) : null}
           </a>
-          {onToggleThreadSettle && depth === 0 && !busy && !special ? (
+          {onToggleThreadSettle && depth === 0 && !busy && !threadBot ? (
             <button
               type="button"
               aria-label={settled ? "Wake conversation" : "Settle conversation"}
@@ -390,7 +416,10 @@ function ThreadTreeItem({
         <div className="pointer-events-none absolute inset-x-1 bottom-0 z-10 h-0.5 rounded-full bg-primary" />
       ) : null}
       {children.length && expanded ? (
-        <ul className="space-y-0.5">
+        <ul
+          className="space-y-0.5 border-l border-border/50"
+          style={{ marginLeft: depth === 0 ? "15px" : "12px" }}
+        >
           {children.map((child) => (
             <ThreadTreeItem
               key={child.id}
@@ -432,16 +461,21 @@ function BotGroupRow({
   lastViewedThreadId,
   settledThreadMap,
   threadOrder,
-  specialThreadMap,
+  threadBotByThreadId,
   settings,
+  childProjects,
+  renderChildProject,
+  onDropProjectBot,
   onToggleThreadSettle,
   onReorderThreads,
-  onPromoteSpecial,
-  onDemoteSpecial,
+  onPromoteThreadBot,
+  onEditThreadBot,
+  onDemoteThreadBot,
   onOpenBot,
   onNewChat,
-  onNewSpecialThread,
+  onNewThreadBot,
   onTogglePin,
+  onAutomatedThreads,
   onDreamNow,
   onEditBot,
   onDeleteBot,
@@ -459,16 +493,21 @@ function BotGroupRow({
   lastViewedThreadId: string | null;
   settledThreadMap: Map<string, number>;
   threadOrder: readonly string[];
-  specialThreadMap: Map<string, SpecialThreadDto>;
+  threadBotByThreadId: Map<string, BotRecordDto>;
   settings: PluginSettingsDto;
+  childProjects?: BotRecordDto[];
+  renderChildProject?: (child: BotRecordDto, idx: number) => ReactNode;
+  onDropProjectBot?: (projectBotId: string) => void;
   onToggleThreadSettle: (threadId: string, currentlySettled: boolean) => void;
   onReorderThreads: (botId: string, threadIds: string[]) => void;
-  onPromoteSpecial: (thread: PluginSidebarThread) => void;
-  onDemoteSpecial: (threadId: string) => void;
+  onPromoteThreadBot: (thread: PluginSidebarThread) => void;
+  onEditThreadBot: (threadBot: BotRecordDto) => void;
+  onDemoteThreadBot: (botId: string) => void;
   onOpenBot: () => void;
   onNewChat: () => void;
-  onNewSpecialThread?: () => void;
+  onNewThreadBot?: () => void;
   onTogglePin: () => void;
+  onAutomatedThreads?: () => void;
   onDreamNow: () => void;
   onEditBot: () => void;
   onDeleteBot?: () => void;
@@ -478,22 +517,26 @@ function BotGroupRow({
   const [showSettledThreads, setShowSettledThreads] = useState(false);
   const [dragThreadId, setDragThreadId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ threadId: string; edge: "before" | "after" } | null>(null);
+  const [projectDropHover, setProjectDropHover] = useState(false);
   const visibleThreads = useMemo(
     () => threads.filter((t) => !t.isArchived).sort((a, b) => b.updatedAt - a.updatedAt),
     [threads],
   );
   const threadIds = useMemo(() => new Set(visibleThreads.map((t) => t.id)), [visibleThreads]);
-  const specialIdsForBot = useMemo(() => {
-    const set = new Set<string>();
-    for (const [tid, s] of specialThreadMap) {
-      if (s.botId === bot.id) set.add(tid);
+  const { threadBotIdsForParent, dreamIdsForParent } = useMemo(() => {
+    const bots = new Set<string>();
+    const dreams = new Set<string>();
+    for (const [tid, tb] of threadBotByThreadId) {
+      if (tb.parentId !== bot.id) continue;
+      if (tb.systemRole === "dream") dreams.add(tid);
+      else bots.add(tid);
     }
-    return set;
-  }, [specialThreadMap, bot.id]);
+    return { threadBotIdsForParent: bots, dreamIdsForParent: dreams };
+  }, [threadBotByThreadId, bot.id]);
   const roots = useMemo(() => {
     const rawRoots = visibleThreads.filter((t) => !t.parentThreadId || !threadIds.has(t.parentThreadId));
-    return sortBotRoots(rawRoots, threadOrder, specialIdsForBot);
-  }, [visibleThreads, threadIds, threadOrder, specialIdsForBot]);
+    return sortBotRoots(rawRoots, threadOrder, threadBotIdsForParent, dreamIdsForParent);
+  }, [visibleThreads, threadIds, threadOrder, threadBotIdsForParent, dreamIdsForParent]);
   const childrenByParent = useMemo(() => {
     const map = new Map<string, PluginSidebarThread[]>();
     for (const t of visibleThreads) {
@@ -547,7 +590,7 @@ function BotGroupRow({
           isThreadBusy(t) ||
           t.isPinned ||
           t.isUnread ||
-          specialThreadMap.has(t.id),
+          threadBotByThreadId.has(t.id),
       );
       if (keepActive) {
         active.push(root);
@@ -566,7 +609,7 @@ function BotGroupRow({
       }
     }
     return { activeRoots: active, settledRoots: settledList };
-  }, [roots, childrenByParent, activeThreadId, settledThreadMap, specialThreadMap, settings]);
+  }, [roots, childrenByParent, activeThreadId, settledThreadMap, threadBotByThreadId, settings]);
 
   const handleMoveThread = useCallback(
     (threadId: string, direction: "top" | "up" | "down") => {
@@ -617,7 +660,7 @@ function BotGroupRow({
 
   const relPath = formatRelativeProjectPath(bot.projectPath);
   const subtitle =
-    bot.kind === "unaffiliated"
+    bot.kind === "coordinator"
       ? bot.role || "Coordinator"
       : [relPath, hostName].filter(Boolean).join(" · ") || "Project Bot";
 
@@ -626,7 +669,30 @@ function BotGroupRow({
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
-            className="pb-row group flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
+            draggable={bot.kind === "project"}
+            onDragStart={(e) => {
+              if (bot.kind !== "project") return;
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("application/x-pb-project-bot", bot.id);
+            }}
+            onDragOver={(e) => {
+              if (!onDropProjectBot || !e.dataTransfer.types.includes("application/x-pb-project-bot")) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              setProjectDropHover(true);
+            }}
+            onDragLeave={() => setProjectDropHover(false)}
+            onDrop={(e) => {
+              setProjectDropHover(false);
+              if (!onDropProjectBot) return;
+              const draggedId = e.dataTransfer.getData("application/x-pb-project-bot");
+              if (!draggedId || draggedId === bot.id) return;
+              e.preventDefault();
+              onDropProjectBot(draggedId);
+            }}
+            className={`pb-row group flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50${
+              projectDropHover ? " ring-1 ring-primary bg-primary/10" : ""
+            }`}
             aria-current={isCurrentBot && !expanded ? "page" : undefined}
           >
             <button
@@ -670,7 +736,7 @@ function BotGroupRow({
               </span>
             </button>
 
-            {onNewSpecialThread ? (
+            {onNewThreadBot ? (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
                   <Button
@@ -678,7 +744,7 @@ function BotGroupRow({
                     size="icon"
                     variant="ghost"
                     className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 shrink-0"
-                    aria-label={`New conversation or Special thread with ${bot.name}`}
+                    aria-label={`New conversation or thread bot with ${bot.name}`}
                     onClick={(e) => e.stopPropagation()}
                   >
                     +
@@ -700,10 +766,10 @@ function BotGroupRow({
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                       className="pb-menu-item flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-xs outline-none"
-                      onSelect={() => onNewSpecialThread()}
+                      onSelect={() => onNewThreadBot()}
                     >
                       <Icon name="Sparkles" className="size-3.5 text-amber-500" />
-                      <span>New Special thread…</span>
+                      <span>New thread bot…</span>
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
@@ -734,7 +800,7 @@ function BotGroupRow({
                 onToggleExpand();
               }}
             >
-              <span>{activeRoots.length}</span>
+              <span>{activeRoots.length + (childProjects?.length ?? 0)}</span>
               <span>{expanded ? "▾" : "▸"}</span>
             </button>
           </div>
@@ -744,9 +810,9 @@ function BotGroupRow({
             <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onNewChat}>
               New conversation
             </ContextMenu.Item>
-            {onNewSpecialThread ? (
-              <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onNewSpecialThread}>
-                New Special thread…
+            {onNewThreadBot ? (
+              <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onNewThreadBot}>
+                New thread bot…
               </ContextMenu.Item>
             ) : null}
             {lastViewedThreadId && threadIds.has(lastViewedThreadId) ? (
@@ -758,6 +824,11 @@ function BotGroupRow({
             <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onTogglePin}>
               {pinned ? "Unpin bot" : "Pin bot"}
             </ContextMenu.Item>
+            {onAutomatedThreads ? (
+              <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onAutomatedThreads}>
+                Automated threads…
+              </ContextMenu.Item>
+            ) : null}
             <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onDreamNow}>
               Dream now 🌙
             </ContextMenu.Item>
@@ -775,7 +846,7 @@ function BotGroupRow({
 
       {expanded ? (
         <div className="ml-2 border-l border-border/50 pl-1 py-0.5">
-          {activeRoots.length === 0 && settledRoots.length === 0 ? (
+          {activeRoots.length === 0 && settledRoots.length === 0 && (!childProjects || childProjects.length === 0) ? (
             <div className="px-3 py-1 text-[11px] text-muted-foreground">No conversations yet.</div>
           ) : (
             <>
@@ -790,7 +861,7 @@ function BotGroupRow({
                       activeAncestors={activeAncestors}
                       showHostPill={spansMultipleHosts}
                       settled={false}
-                      special={specialThreadMap.get(thread.id) ?? null}
+                      threadBot={threadBotByThreadId.get(thread.id) ?? null}
                       canReorder={activeRoots.length > 1}
                       isFirst={idx === 0}
                       isLast={idx === activeRoots.length - 1}
@@ -807,8 +878,9 @@ function BotGroupRow({
                         setDropTarget(null);
                       }}
                       onMoveThread={handleMoveThread}
-                      onPromoteSpecial={bot.kind === "project" ? onPromoteSpecial : undefined}
-                      onDemoteSpecial={bot.kind === "project" ? onDemoteSpecial : undefined}
+                      onPromoteThreadBot={bot.kind === "project" ? onPromoteThreadBot : undefined}
+                      onEditThreadBot={onEditThreadBot}
+                      onDemoteThreadBot={onDemoteThreadBot}
                       onToggleThreadSettle={onToggleThreadSettle}
                       onSelect={onSelectThread}
                     />
@@ -844,6 +916,11 @@ function BotGroupRow({
                   ) : null}
                 </div>
               ) : null}
+              {childProjects && childProjects.length > 0 && renderChildProject ? (
+                <div className="mt-1 space-y-0.5">
+                  {childProjects.map((child, idx) => renderChildProject(child, idx))}
+                </div>
+              ) : null}
             </>
           )}
         </div>
@@ -864,8 +941,9 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
   const navigate = useBbNavigate();
   const {
     rpc,
+    coordinators,
     projectBots,
-    unaffiliatedBots,
+    threadBots,
     hosts,
     personalProjectId,
     threadBindings,
@@ -874,10 +952,9 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
     pinnedBotIds,
     settledThreads,
     threadOrder,
-    specialThreads,
     settings,
     dreamConfig,
-    dreamThreadId,
+    automatedSummary,
     loaded,
     error,
     refresh,
@@ -888,8 +965,8 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
   const [chatsExpanded, setChatsExpanded] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
   const [editor, setEditor] = useState<BotEditorTarget | null>(null);
-  const [specialDialog, setSpecialDialog] = useState<SpecialThreadDialogTarget | null>(null);
-  const [dreamSettingsOpen, setDreamSettingsOpen] = useState(false);
+  const [automatedDialogProjectId, setAutomatedDialogProjectId] = useState<string | null>(null);
+  const [projectsDropHover, setProjectsDropHover] = useState(false);
 
   // Refresh when BB's project catalog changes
   const projectCatalogKey = JSON.stringify(sidebar.projects.map((p) => [p.id, p.name, p.isPersonal]));
@@ -935,7 +1012,15 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
   const pinnedSet = useMemo(() => new Set(pinnedBotIds), [pinnedBotIds]);
   const settledThreadMap = useMemo(() => new Map(settledThreads.map((t) => [t.threadId, t.settledAt])), [settledThreads]);
   const threadOrderMap = useMemo(() => new Map(threadOrder.map((entry) => [entry.botId, entry.threadIds])), [threadOrder]);
-  const specialThreadMap = useMemo(() => new Map(specialThreads.map((s) => [s.threadId, s])), [specialThreads]);
+  const threadBotByThreadId = useMemo(() => {
+    const map = new Map<string, BotRecordDto>();
+    for (const tb of threadBots) {
+      if (tb.threadId) map.set(tb.threadId, tb);
+    }
+    return map;
+  }, [threadBots]);
+  const threadBotById = useMemo(() => new Map(threadBots.map((tb) => [tb.id, tb])), [threadBots]);
+  const coordinatorIdSet = useMemo(() => new Set(coordinators.map((c) => c.id)), [coordinators]);
   const hostNameById = useMemo(() => new Map(hosts.map((h) => [h.id, h.name])), [hosts]);
 
   const projectBotByProjectId = useMemo(() => {
@@ -946,19 +1031,29 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
     return map;
   }, [projectBots]);
 
-  // Group threads into unaffiliated bots, project bots, and personal chats
+  const firstDreamThreadId = useMemo(
+    () => threadBots.find((tb) => tb.systemRole === "dream" && tb.threadId)?.threadId ?? null,
+    [threadBots],
+  );
+
+  // Group threads into coordinators, project bots (including their child thread bots), and personal chats
   const { threadsByBot, personalChats } = useMemo(() => {
     const byBot = new Map<string, PluginSidebarThread[]>();
     const chats: PluginSidebarThread[] = [];
     const byId = new Map(sidebar.threads.map((t) => [t.id, t]));
 
-    const resolveUnaffiliated = (thread: PluginSidebarThread): string | null => {
+    const resolveBoundOwner = (thread: PluginSidebarThread): string | null => {
       const seen = new Set<string>();
       let cur: PluginSidebarThread | undefined = thread;
       while (cur && !seen.has(cur.id)) {
         seen.add(cur.id);
+        const directTb = threadBotByThreadId.get(cur.id);
+        if (directTb?.parentId) return directTb.parentId;
         const direct = bindingMap.get(cur.id);
-        if (direct) return direct;
+        if (direct) {
+          const tb = threadBotById.get(direct);
+          return tb?.parentId ?? direct;
+        }
         cur = cur.parentThreadId ? byId.get(cur.parentThreadId) : undefined;
       }
       return null;
@@ -966,11 +1061,11 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
 
     for (const thread of sidebar.threads) {
       if (thread.isArchived) continue;
-      const unaffId = resolveUnaffiliated(thread);
-      if (unaffId) {
-        const list = byBot.get(unaffId) ?? [];
+      const boundOwner = resolveBoundOwner(thread);
+      if (boundOwner) {
+        const list = byBot.get(boundOwner) ?? [];
         list.push(thread);
-        byBot.set(unaffId, list);
+        byBot.set(boundOwner, list);
         continue;
       }
       const projBot = projectBotByProjectId.get(thread.projectId);
@@ -983,7 +1078,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
       chats.push(thread);
     }
     return { threadsByBot: byBot, personalChats: chats.sort((a, b) => b.updatedAt - a.updatedAt) };
-  }, [sidebar.threads, bindingMap, projectBotByProjectId]);
+  }, [sidebar.threads, bindingMap, projectBotByProjectId, threadBotByThreadId, threadBotById]);
 
   // Active ancestor thread IDs so nested active conversations auto-expand their parent chain
   const activeAncestors = useMemo(() => {
@@ -1045,31 +1140,53 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
     [lastUsedMap, threadsByBot, pinnedSet],
   );
 
-  const filteredUnaffiliated = useMemo(
+  const filteredCoordinators = useMemo(
     () =>
       sortBotsPinnedThenRecent(
-        unaffiliatedBots.filter(
+        coordinators.filter(
           (b) =>
             !normalizedFilter ||
             b.name.toLowerCase().includes(normalizedFilter) ||
             b.role.toLowerCase().includes(normalizedFilter),
         ),
       ),
-    [unaffiliatedBots, normalizedFilter, sortBotsPinnedThenRecent],
+    [coordinators, normalizedFilter, sortBotsPinnedThenRecent],
   );
 
-  // Sort projects: pinned first, then most recently used, then alphabetically
+  // Split project bots into coordinator-adopted children vs root project bots
+  const childProjectsByCoordinator = useMemo(() => {
+    const map = new Map<string, BotRecordDto[]>();
+    for (const bot of projectBots) {
+      if (bot.parentId && coordinatorIdSet.has(bot.parentId)) {
+        if (
+          normalizedFilter &&
+          !bot.name.toLowerCase().includes(normalizedFilter) &&
+          !(bot.projectPath?.toLowerCase().includes(normalizedFilter) ?? false)
+        ) {
+          continue;
+        }
+        const list = map.get(bot.parentId) ?? [];
+        list.push(bot);
+        map.set(bot.parentId, list);
+      }
+    }
+    for (const [k, list] of map) map.set(k, sortBotsPinnedThenRecent(list));
+    return map;
+  }, [projectBots, coordinatorIdSet, normalizedFilter, sortBotsPinnedThenRecent]);
+
+  // Sort root projects: pinned first, then most recently used, then alphabetically
   const sortedFilteredProjects = useMemo(
     () =>
       sortBotsPinnedThenRecent(
         projectBots.filter(
           (b) =>
-            !normalizedFilter ||
-            b.name.toLowerCase().includes(normalizedFilter) ||
-            (b.projectPath?.toLowerCase().includes(normalizedFilter) ?? false),
+            (!b.parentId || !coordinatorIdSet.has(b.parentId)) &&
+            (!normalizedFilter ||
+              b.name.toLowerCase().includes(normalizedFilter) ||
+              (b.projectPath?.toLowerCase().includes(normalizedFilter) ?? false)),
         ),
       ),
-    [projectBots, normalizedFilter, sortBotsPinnedThenRecent],
+    [projectBots, coordinatorIdSet, normalizedFilter, sortBotsPinnedThenRecent],
   );
 
   const { activeProjects, settledProjects } = useMemo(() => {
@@ -1138,8 +1255,8 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
 
   const handleDreamNow = (bot: BotRecordDto) => {
     if (!dreamConfig.providerId || !dreamConfig.model) {
-      toast.info("Choose a Dream agent and model first.");
-      setDreamSettingsOpen(true);
+      toast.info("Choose a provider and model in Automated Threads settings first.");
+      setAutomatedDialogProjectId(bot.projectId ?? projectBots[0]?.projectId ?? "");
       return;
     }
     const toastId = toast.loading(`Dreaming for ${bot.name}…`);
@@ -1168,7 +1285,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
   };
 
   const openNewChat = (bot: BotRecordDto) => {
-    if (bot.kind === "unaffiliated") {
+    if (bot.kind === "coordinator") {
       void rpc
         .call("stage_compose_start", { botId: bot.id })
         .catch(() => {})
@@ -1190,6 +1307,84 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
     });
     onNavigate();
   };
+
+  const handleSetParent = (projectBotId: string, parentId: string | null) => {
+    void rpc
+      .call("bot_set_parent", { botId: projectBotId, parentId })
+      .then((updated) => {
+        toast.success(
+          parentId
+            ? `Moved ${updated.name} under coordinator`
+            : `Moved ${updated.name} to root projects`,
+        );
+        if (parentId) {
+          setExpandedBots((prev) => new Set([...prev, parentId]));
+        }
+        void refresh();
+      })
+      .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+  };
+
+  const handleDemoteThreadBot = (botId: string) => {
+    void rpc
+      .call("bot_delete", { botId })
+      .then(() => {
+        toast.success("Demoted thread bot");
+        void refresh();
+      })
+      .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+  };
+
+  const renderProjectBotRow = (bot: BotRecordDto, idx: number) => (
+    <BotGroupRow
+      key={bot.id}
+      bot={bot}
+      hostName={bot.projectHostId ? hostNameById.get(bot.projectHostId) : null}
+      pinned={pinnedSet.has(bot.id)}
+      idleVariant={idx % 3}
+      threads={threadsByBot.get(bot.id) ?? []}
+      expanded={expandedBots.has(bot.id)}
+      onToggleExpand={() => toggleExpand(bot.id)}
+      activeThreadId={activeThreadId}
+      activeAncestors={activeAncestors}
+      lastViewedThreadId={lastViewedMap.get(bot.id) ?? null}
+      settledThreadMap={settledThreadMap}
+      threadOrder={threadOrderMap.get(bot.id) ?? []}
+      threadBotByThreadId={threadBotByThreadId}
+      settings={settings}
+      onToggleThreadSettle={handleToggleThreadSettle}
+      onReorderThreads={(botId, ids) => {
+        void rpc
+          .call("thread_reorder", { botId, threadIds: ids })
+          .then(() => refresh())
+          .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+      }}
+      onPromoteThreadBot={(thread) =>
+        setEditor({
+          mode: "create-thread",
+          parentBotId: bot.id,
+          parentBotName: bot.name,
+          threadId: thread.id,
+        })
+      }
+      onEditThreadBot={(tb) => setEditor({ mode: "edit", bot: tb })}
+      onDemoteThreadBot={handleDemoteThreadBot}
+      onOpenBot={() => openBot(bot)}
+      onNewChat={() => openNewChat(bot)}
+      onNewThreadBot={() =>
+        setEditor({
+          mode: "create-thread",
+          parentBotId: bot.id,
+          parentBotName: bot.name,
+        })
+      }
+      onTogglePin={() => handleTogglePin(bot)}
+      onAutomatedThreads={bot.projectId ? () => setAutomatedDialogProjectId(bot.projectId!) : undefined}
+      onDreamNow={() => handleDreamNow(bot)}
+      onEditBot={() => setEditor({ mode: "edit", bot })}
+      onSelectThread={handleSelectThread}
+    />
+  );
 
   const openBot = (bot: BotRecordDto) => {
     const botThreads = (threadsByBot.get(bot.id) ?? []).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1252,10 +1447,10 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
             <Button
               type="button"
               size="sm"
-              variant={dreamConfig.enabled ? "secondary" : "ghost"}
+              variant={automatedSummary.some((s) => s.enabledCount > 0) ? "secondary" : "ghost"}
               className="h-6 px-1.5 text-[11px]"
-              aria-label="Dream Mode settings"
-              onClick={() => setDreamSettingsOpen(true)}
+              aria-label="Automated threads settings"
+              onClick={() => setAutomatedDialogProjectId(projectBots[0]?.projectId ?? "")}
             >
               🌙
             </Button>
@@ -1264,7 +1459,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
               size="sm"
               variant="outline"
               className="h-6 px-2 text-[11px]"
-              onClick={() => setEditor({ mode: "create-unaffiliated" })}
+              onClick={() => setEditor({ mode: "create-coordinator" })}
             >
               + New bot
             </Button>
@@ -1277,7 +1472,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
           </div>
         ) : null}
 
-        {projectBots.length + unaffiliatedBots.length > 6 ? (
+        {projectBots.length + coordinators.length > 6 ? (
           <div className="border-b border-border/40 px-2.5 py-1.5">
             <input
               type="search"
@@ -1291,19 +1486,19 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
         ) : null}
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 space-y-3">
-          {/* Unaffiliated Coordinator Bots */}
+          {/* Coordinator Bots (with optional adopted child project bots) */}
           <div>
             <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Coordinators ({filteredUnaffiliated.length})
+              Coordinators ({filteredCoordinators.length})
             </div>
-            {filteredUnaffiliated.length === 0 ? (
+            {filteredCoordinators.length === 0 ? (
               <div className="px-2 py-1 text-[11px] text-muted-foreground">
                 {normalizedFilter
                   ? "No matching coordinators."
-                  : "No unaffiliated bots yet. Create one to coordinate across projects."}
+                  : "No coordinators yet. Create one to organize and delegate across projects."}
               </div>
             ) : (
-              filteredUnaffiliated.map((bot, idx) => (
+              filteredCoordinators.map((bot, idx) => (
                 <BotGroupRow
                   key={bot.id}
                   bot={bot}
@@ -1317,8 +1512,11 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
                   lastViewedThreadId={lastViewedMap.get(bot.id) ?? null}
                   settledThreadMap={settledThreadMap}
                   threadOrder={threadOrderMap.get(bot.id) ?? []}
-                  specialThreadMap={specialThreadMap}
+                  threadBotByThreadId={threadBotByThreadId}
                   settings={settings}
+                  childProjects={childProjectsByCoordinator.get(bot.id) ?? []}
+                  renderChildProject={renderProjectBotRow}
+                  onDropProjectBot={(projectBotId) => handleSetParent(projectBotId, bot.id)}
                   onToggleThreadSettle={handleToggleThreadSettle}
                   onReorderThreads={(botId, ids) => {
                     void rpc
@@ -1326,25 +1524,9 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
                       .then(() => refresh())
                       .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
                   }}
-                  onPromoteSpecial={(thread) =>
-                    setSpecialDialog({
-                      mode: "promote",
-                      threadId: thread.id,
-                      botId: bot.id,
-                      botName: bot.name,
-                      currentTitle: thread.title ?? undefined,
-                      existing: specialThreadMap.get(thread.id) ?? null,
-                    })
-                  }
-                  onDemoteSpecial={(threadId) => {
-                    void rpc
-                      .call("special_thread_remove", { threadId })
-                      .then(() => {
-                        toast.success("Demoted from Special thread");
-                        void refresh();
-                      })
-                      .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
-                  }}
+                  onPromoteThreadBot={() => {}}
+                  onEditThreadBot={(tb) => setEditor({ mode: "edit", bot: tb })}
+                  onDemoteThreadBot={handleDemoteThreadBot}
                   onOpenBot={() => openBot(bot)}
                   onNewChat={() => openNewChat(bot)}
                   onTogglePin={() => handleTogglePin(bot)}
@@ -1352,7 +1534,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
                   onEditBot={() => setEditor({ mode: "edit", bot })}
                   onDeleteBot={() => {
                     void rpc
-                      .call("bot_delete_unaffiliated", { botId: bot.id })
+                      .call("bot_delete", { botId: bot.id })
                       .then(() => {
                         toast.success(`Deleted ${bot.name}`);
                         void refresh();
@@ -1365,8 +1547,24 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
             )}
           </div>
 
-          {/* Automatic Project Bots */}
-          <div>
+          {/* Root Project Bots (drop a project bot here to unparent it from a coordinator) */}
+          <div
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("application/x-pb-project-bot")) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              setProjectsDropHover(true);
+            }}
+            onDragLeave={() => setProjectsDropHover(false)}
+            onDrop={(e) => {
+              setProjectsDropHover(false);
+              const draggedId = e.dataTransfer.getData("application/x-pb-project-bot");
+              if (!draggedId) return;
+              e.preventDefault();
+              handleSetParent(draggedId, null);
+            }}
+            className={projectsDropHover ? "rounded-md ring-1 ring-primary/60 bg-primary/5" : undefined}
+          >
             <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
               Projects ({sortedFilteredProjects.length})
             </div>
@@ -1374,68 +1572,11 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
               <div className="px-2 py-1 text-[11px] text-muted-foreground">Loading projects…</div>
             ) : activeProjects.length === 0 && settledProjects.length === 0 ? (
               <div className="px-2 py-1 text-[11px] text-muted-foreground">
-                {normalizedFilter ? "No matching projects." : "No projects found."}
+                {normalizedFilter ? "No matching projects." : "No root projects."}
               </div>
             ) : (
               <>
-                {activeProjects.map((bot, idx) => (
-                  <BotGroupRow
-                    key={bot.id}
-                    bot={bot}
-                    hostName={bot.projectHostId ? hostNameById.get(bot.projectHostId) : null}
-                    pinned={pinnedSet.has(bot.id)}
-                    idleVariant={idx % 3}
-                    threads={threadsByBot.get(bot.id) ?? []}
-                    expanded={expandedBots.has(bot.id)}
-                    onToggleExpand={() => toggleExpand(bot.id)}
-                    activeThreadId={activeThreadId}
-                    activeAncestors={activeAncestors}
-                    lastViewedThreadId={lastViewedMap.get(bot.id) ?? null}
-                    settledThreadMap={settledThreadMap}
-                    threadOrder={threadOrderMap.get(bot.id) ?? []}
-                    specialThreadMap={specialThreadMap}
-                    settings={settings}
-                    onToggleThreadSettle={handleToggleThreadSettle}
-                    onReorderThreads={(botId, ids) => {
-                      void rpc
-                        .call("thread_reorder", { botId, threadIds: ids })
-                        .then(() => refresh())
-                        .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
-                    }}
-                    onPromoteSpecial={(thread) =>
-                      setSpecialDialog({
-                        mode: "promote",
-                        threadId: thread.id,
-                        botId: bot.id,
-                        botName: bot.name,
-                        currentTitle: thread.title ?? undefined,
-                        existing: specialThreadMap.get(thread.id) ?? null,
-                      })
-                    }
-                    onDemoteSpecial={(threadId) => {
-                      void rpc
-                        .call("special_thread_remove", { threadId })
-                        .then(() => {
-                          toast.success("Demoted from Special thread");
-                          void refresh();
-                        })
-                        .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
-                    }}
-                    onOpenBot={() => openBot(bot)}
-                    onNewChat={() => openNewChat(bot)}
-                    onNewSpecialThread={() =>
-                      setSpecialDialog({
-                        mode: "create",
-                        botId: bot.id,
-                        botName: bot.name,
-                      })
-                    }
-                    onTogglePin={() => handleTogglePin(bot)}
-                    onDreamNow={() => handleDreamNow(bot)}
-                    onEditBot={() => setEditor({ mode: "edit", bot })}
-                    onSelectThread={handleSelectThread}
-                  />
-                ))}
+                {activeProjects.map((bot, idx) => renderProjectBotRow(bot, idx))}
                 {settledProjects.length > 0 ? (
                   <div className="mt-1">
                     <button
@@ -1448,64 +1589,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
                     </button>
                     {showSettledBots ? (
                       <div className="mt-0.5 opacity-80">
-                        {settledProjects.map((bot, idx) => (
-                          <BotGroupRow
-                            key={bot.id}
-                            bot={bot}
-                            hostName={bot.projectHostId ? hostNameById.get(bot.projectHostId) : null}
-                            pinned={pinnedSet.has(bot.id)}
-                            idleVariant={idx % 3}
-                            threads={threadsByBot.get(bot.id) ?? []}
-                            expanded={expandedBots.has(bot.id)}
-                            onToggleExpand={() => toggleExpand(bot.id)}
-                            activeThreadId={activeThreadId}
-                            activeAncestors={activeAncestors}
-                            lastViewedThreadId={lastViewedMap.get(bot.id) ?? null}
-                            settledThreadMap={settledThreadMap}
-                            threadOrder={threadOrderMap.get(bot.id) ?? []}
-                            specialThreadMap={specialThreadMap}
-                            settings={settings}
-                            onToggleThreadSettle={handleToggleThreadSettle}
-                            onReorderThreads={(botId, ids) => {
-                              void rpc
-                                .call("thread_reorder", { botId, threadIds: ids })
-                                .then(() => refresh())
-                                .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
-                            }}
-                            onPromoteSpecial={(thread) =>
-                              setSpecialDialog({
-                                mode: "promote",
-                                threadId: thread.id,
-                                botId: bot.id,
-                                botName: bot.name,
-                                currentTitle: thread.title ?? undefined,
-                                existing: specialThreadMap.get(thread.id) ?? null,
-                              })
-                            }
-                            onDemoteSpecial={(threadId) => {
-                              void rpc
-                                .call("special_thread_remove", { threadId })
-                                .then(() => {
-                                  toast.success("Demoted from Special thread");
-                                  void refresh();
-                                })
-                                .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
-                            }}
-                            onOpenBot={() => openBot(bot)}
-                            onNewChat={() => openNewChat(bot)}
-                            onNewSpecialThread={() =>
-                              setSpecialDialog({
-                                mode: "create",
-                                botId: bot.id,
-                                botName: bot.name,
-                              })
-                            }
-                            onTogglePin={() => handleTogglePin(bot)}
-                            onDreamNow={() => handleDreamNow(bot)}
-                            onEditBot={() => setEditor({ mode: "edit", bot })}
-                            onSelectThread={handleSelectThread}
-                          />
-                        ))}
+                        {settledProjects.map((bot, idx) => renderProjectBotRow(bot, idx))}
                       </div>
                     ) : null}
                   </div>
@@ -1547,62 +1631,63 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
           ) : null}
         </div>
 
-        {dreamSettingsOpen ? (
-          <DreamSettingsDialog
-            config={dreamConfig}
-            dreamThreadId={dreamThreadId}
-            onOpenDreamThread={(id) => handleSelectThread(id, false)}
+        {automatedDialogProjectId !== null ? (
+          <AutomatedThreadsDialog
+            projects={projectBots
+              .filter((b): b is BotRecordDto & { projectId: string } => Boolean(b.projectId))
+              .map((b) => ({ projectId: b.projectId, name: b.name }))}
+            initialProjectId={automatedDialogProjectId || projectBots[0]?.projectId || ""}
+            loadProjectView={(pid) => rpc.call("automated_threads_get", { projectId: pid })}
             loadProviders={async () => (await rpc.call("dream_providers", null)).providers}
-            onSave={async (next) => {
-              await rpc.call("dream_config_set", next);
-              toast.success(next.enabled ? `Dream Mode enabled (${next.model})` : "Dream Mode settings saved");
+            onSaveDefinition={async (pid, def) => {
+              const saved = await rpc.call("automated_threads_save", { projectId: pid, definition: def });
+              void refresh();
+              return saved;
+            }}
+            onDeleteDefinition={async (pid, defId) => {
+              await rpc.call("automated_threads_delete", { projectId: pid, definitionId: defId });
               void refresh();
             }}
-            onClose={() => setDreamSettingsOpen(false)}
+            onRunNow={async (pid, defId, action) => {
+              const res = await rpc.call("automated_threads_run_now", {
+                projectId: pid,
+                definitionId: defId,
+                action,
+                force: true,
+              });
+              void refresh();
+              return res;
+            }}
+            onOpenThread={(id) => handleSelectThread(id, false)}
+            onClose={() => setAutomatedDialogProjectId(null)}
           />
         ) : null}
 
         {editor ? (
           <BotEditorDialog
             target={editor}
+            coordinators={coordinators}
             onClose={() => setEditor(null)}
-            onCreateUnaffiliated={async (input) => {
-              const created = await rpc.call("bot_create_unaffiliated", input);
+            onCreateCoordinator={async (input) => {
+              const created = await rpc.call("bot_create_coordinator", input);
               toast.success(`Created ${created.name}`);
               void refresh();
+            }}
+            onCreateThreadBot={async (input) => {
+              const created = await rpc.call("bot_create_thread", input);
+              toast.success(`Created thread bot: ${created.bot.name}`);
+              setExpandedBots((prev) => new Set([...prev, input.parentId]));
+              void refresh();
+              handleSelectThread(created.threadId, false);
             }}
             onUpdateBot={async (input) => {
               const updated = await rpc.call("bot_update", input);
               toast.success(`Saved ${updated.name}`);
               void refresh();
             }}
-            onDeleteUnaffiliated={async (botId) => {
-              await rpc.call("bot_delete_unaffiliated", { botId });
-              toast.success("Deleted bot");
-              void refresh();
-            }}
-          />
-        ) : null}
-
-        {specialDialog ? (
-          <SpecialThreadDialog
-            target={specialDialog}
-            onClose={() => setSpecialDialog(null)}
-            onCreate={async (input) => {
-              const created = await rpc.call("special_thread_create", input);
-              toast.success(`Created Special thread: ${created.special.name}`);
-              setExpandedBots((prev) => new Set([...prev, input.botId]));
-              void refresh();
-              handleSelectThread(created.threadId, false);
-            }}
-            onSave={async (input) => {
-              const saved = await rpc.call("special_thread_set", input);
-              toast.success(`Saved Special thread: ${saved.name}`);
-              void refresh();
-            }}
-            onRemove={async (threadId) => {
-              await rpc.call("special_thread_remove", { threadId });
-              toast.success("Demoted from Special thread");
+            onDeleteBot={async (botId) => {
+              await rpc.call("bot_delete", { botId });
+              toast.success("Removed bot");
               void refresh();
             }}
           />

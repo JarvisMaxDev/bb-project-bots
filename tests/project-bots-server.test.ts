@@ -184,23 +184,23 @@ describe("bb-project-bots server", () => {
     expect(readFileSync(parsed.filePath, "utf8")).toContain("- Always run migrations before tests");
   });
 
-  it("creates unaffiliated coordinator bots in their own directory and delivers bot-to-bot messages via RPC", async () => {
+  it("creates coordinator bots in their own directory and delivers bot-to-bot messages via RPC", async () => {
     const { rootDir, personal, host, spawnMock } = await setup();
 
-    const chief = (await host.harness.behavior.callRpc("bot_create_unaffiliated", {
+    const chief = (await host.harness.behavior.callRpc("bot_create_coordinator", {
       name: "Chief",
       role: "Coordinator",
       avatar: { color: "#6d5efc", shape: "blob", expression: "curious", motion: "calm" },
     })) as BotRecordDto;
 
-    expect(chief.kind).toBe("unaffiliated");
-    expect(chief.directoryPath).toBe(join(rootDir, "unaffiliated", chief.id));
+    expect(chief.kind).toBe("coordinator");
+    expect(chief.directoryPath).toBe(join(rootDir, "coordinators", chief.id));
     expect(existsSync(join(chief.directoryPath!, "bot.md"))).toBe(true);
     expect(existsSync(join(chief.directoryPath!, "goals.md"))).toBe(false);
 
     // Start a conversation with Chief
     const created = (await host.harness.behavior.callRpc("conversation_create", {
-      kind: "unaffiliated",
+      kind: "coordinator",
       botId: chief.id,
       request: {
         projectId: personal.id,
@@ -219,7 +219,7 @@ describe("bb-project-bots server", () => {
       },
     })) as { threadId: string };
 
-    // Configure agent for Chief's thread -> coordinator-only instructions (no manage_goals or message_bot)
+    // Configure agent for Chief's thread -> coordinator-only instructions
     const cfg = await host.harness.behavior.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
         thread: { id: created.threadId },
@@ -232,7 +232,7 @@ describe("bb-project-bots server", () => {
     expect(cfg.tools.map((t) => t.name)).not.toContain("message_bot");
     expect(cfg.tools.map((t) => t.name)).not.toContain("manage_goals");
     expect(cfg.skills).toEqual(expect.arrayContaining(["project-bots", "inbox"]));
-    expect(cfg.instructions).toContain("unaffiliated coordinator bot");
+    expect(cfg.instructions).toContain("coordinator bot");
     expect(cfg.instructions).toContain("do **NOT** perform direct repository work");
 
     // Chief discovers Alpha App's project bot
@@ -268,9 +268,9 @@ describe("bb-project-bots server", () => {
     expect(data.bots.map((b: { name: string }) => b.name)).toEqual(["Alpha App", "Beta Lib"]);
   });
 
-  it("deep-link compose staging binds the next personal thread to the unaffiliated bot", async () => {
+  it("deep-link compose staging binds the next personal thread to the coordinator bot", async () => {
     const { personal, threads, host } = await setup();
-    const chief = (await host.harness.behavior.callRpc("bot_create_unaffiliated", {
+    const chief = (await host.harness.behavior.callRpc("bot_create_coordinator", {
       name: "Chief",
       role: "Coordinator",
       avatar: { color: "#6d5efc", shape: "blob", expression: "curious", motion: "calm" },
@@ -298,15 +298,20 @@ describe("bb-project-bots server", () => {
     expect(info2.bot).toBeNull();
   });
 
-  it("supports pinning bots, caches real project paths for agents.configure, and runs Dream Mode on one visible thread under top unaffiliated bot with /new", async () => {
+  it("supports pinning bots, caches real project paths for agents.configure, and runs per-root Dream Mode with sleepy moon Dream bots", async () => {
     const { alpha, beta, threads, outlines, host, spawnMock, sendMock, archiveMock, clearContextMock } = await setup();
 
-    // Create an unaffiliated bot so Dream thread attaches under it
-    const chief = (await host.harness.behavior.callRpc("bot_create_unaffiliated", {
+    // Create a coordinator and adopt Alpha + Beta under it so they share Chief's Dream bot
+    const chief = (await host.harness.behavior.callRpc("bot_create_coordinator", {
       name: "Chief",
       role: "Coordinator",
       avatar: { color: "#6d5efc", shape: "blob", expression: "curious", motion: "calm" },
     })) as BotRecordDto;
+
+    const alphaBotId = `projbot_${projectBotHash("/work/alpha")}`;
+    const betaBotId = `projbot_${projectBotHash("/work/beta")}`;
+    await host.harness.behavior.callRpc("bot_set_parent", { botId: alphaBotId, parentId: chief.id });
+    await host.harness.behavior.callRpc("bot_set_parent", { botId: betaBotId, parentId: chief.id });
 
     // agents.configure resolves real filesystem path (/work/alpha), NOT project.id!
     threads.set("thr_alpha_1", makeThreadResponse({ id: "thr_alpha_1", projectId: alpha.id, status: "idle", updatedAt: Date.now() }));
@@ -320,9 +325,11 @@ describe("bb-project-bots server", () => {
     expect(cfg.instructions).toContain("trust **instructions > code > memory**");
 
     // Pinning persists in sidebar_state
-    const alphaBotId = `projbot_${projectBotHash("/work/alpha")}`;
     await host.harness.behavior.callRpc("bot_pin_set", { botId: alphaBotId, pinned: true });
-    const state = (await host.harness.behavior.callRpc("sidebar_state", null)) as { pinnedBotIds: string[] };
+    const state = (await host.harness.behavior.callRpc("sidebar_state", null)) as {
+      pinnedBotIds: string[];
+      projectBots: BotRecordDto[];
+    };
     expect(state.pinnedBotIds).toContain(alphaBotId);
 
     // Configure Dream Mode provider & model
@@ -333,18 +340,67 @@ describe("bb-project-bots server", () => {
       intervalMinutes: 60,
     });
 
-    // Seed an unprocessed conversation outline for Alpha and Beta
+    // Dream is OFF by default for newly created project bots
+    const skippedOff = (await host.harness.behavior.callRpc("dream_run_now", {
+      kind: "project",
+      botId: alphaBotId,
+      projectId: alpha.id,
+      force: false,
+    })) as { status: string; summary: string };
+    expect(skippedOff.status).toBe("skipped");
+    expect(skippedOff.summary).toContain("off");
+    expect(spawnMock).toHaveBeenCalledTimes(0);
+
+    // Explicitly opt Alpha into Dream Mode
+    const alphaBot = state.projectBots.find((b) => b.id === alphaBotId)!;
+    await host.harness.behavior.callRpc("bot_update", {
+      kind: "project",
+      botId: alphaBotId,
+      projectId: alpha.id,
+      name: alphaBot.name,
+      role: alphaBot.role,
+      avatar: alphaBot.avatar,
+      soul: alphaBot.soul,
+      memory: alphaBot.memory,
+      dream: "on",
+    });
+
+    // Seed a tiny conversation below the significance threshold (4 turns, 1 user turn) -> must skip without spawning Dream
     outlines.set("thr_alpha_1", {
       maxSeq: 4,
       items: [
+        { id: "m1", role: "user", preview: "Quick question", attachmentSummary: null },
+        { id: "m2", role: "assistant", preview: "Quick answer", attachmentSummary: null },
+      ],
+    });
+    const skippedSmall = (await host.harness.behavior.callRpc("dream_run_now", {
+      kind: "project",
+      botId: alphaBotId,
+      projectId: alpha.id,
+      force: false,
+    })) as { status: string; summary: string };
+    expect(skippedSmall.status).toBe("skipped");
+    expect(skippedSmall.summary).toContain("below significance threshold");
+    expect(spawnMock).toHaveBeenCalledTimes(0);
+
+    // Now seed significant unprocessed work (10+ turns, 2+ user turns) for Alpha and Beta
+    outlines.set("thr_alpha_1", {
+      maxSeq: 12,
+      items: [
         { id: "m1", role: "user", preview: "Remember we always use uv instead of python directly.", attachmentSummary: null },
         { id: "m2", role: "assistant", preview: "Got it, using uv.", attachmentSummary: null },
+        { id: "m3", role: "user", preview: "Also prefer rg over grep.", attachmentSummary: null },
+        { id: "m4", role: "assistant", preview: "Noted.", attachmentSummary: null },
       ],
     });
     threads.set("thr_beta_1", makeThreadResponse({ id: "thr_beta_1", projectId: beta.id, status: "idle", updatedAt: Date.now() }));
     outlines.set("thr_beta_1", {
-      maxSeq: 2,
-      items: [{ id: "m3", role: "user", preview: "Beta uses Rust 1.82.", attachmentSummary: null }],
+      maxSeq: 10,
+      items: [
+        { id: "m5", role: "user", preview: "Beta uses Rust 1.82.", attachmentSummary: null },
+        { id: "m6", role: "assistant", preview: "Understood.", attachmentSummary: null },
+        { id: "m7", role: "user", preview: "Run cargo nextest for tests.", attachmentSummary: null },
+      ],
     });
 
     const dream1 = (await host.harness.behavior.callRpc("dream_run_now", {
@@ -357,19 +413,36 @@ describe("bb-project-bots server", () => {
     expect(dream1.processedConversations).toBe(1);
     expect(spawnMock).toHaveBeenCalledTimes(1);
     expect(spawnMock.mock.calls[0]![0]).toMatchObject({ visibility: "visible" });
+    const firstDreamPrompt = (spawnMock.mock.calls[0]![0] as unknown as { input: Array<{ text: string }> }).input[0]!.text;
+    expect(firstDreamPrompt).toContain("Nothing to do.");
     expect(archiveMock).not.toHaveBeenCalled();
     expect(clearContextMock).toHaveBeenCalledTimes(0);
 
-    // Dream thread is bound under top-most unaffiliated bot ("Chief")
+    // Dream thread bot is created under the root coordinator ("Chief") with sleepy moon avatar and no export
     const afterDream1 = (await host.harness.behavior.callRpc("sidebar_state", null)) as {
-      dreamThreadId: string | null;
-      threadBindings: Array<{ threadId: string; botId: string }>;
+      threadBots: BotRecordDto[];
     };
-    expect(afterDream1.dreamThreadId).toBeTruthy();
-    expect(afterDream1.threadBindings).toContainEqual({ threadId: afterDream1.dreamThreadId, botId: chief.id });
+    const dreamBot = afterDream1.threadBots.find((b) => b.systemRole === "dream");
+    expect(dreamBot).toBeDefined();
+    expect(dreamBot!.parentId).toBe(chief.id);
+    expect(dreamBot!.avatar.shape).toBe("moon");
+    expect(dreamBot!.avatar.expression).toBe("sleepy");
+    expect(dreamBot!.dream).toBe("off");
+    expect(dreamBot!.export).toBeUndefined();
 
-    // Second bot ("Beta") REUSES the same visible Dream thread: calls clearContext before sending (preserves history above)
-    const betaBotId = `projbot_${projectBotHash("/work/beta")}`;
+    // Second project ("Beta") under the same root REUSES Chief's Dream thread and calls clearContext so nothing leaks across projects
+    const betaBot = state.projectBots.find((b) => b.id === betaBotId)!;
+    await host.harness.behavior.callRpc("bot_update", {
+      kind: "project",
+      botId: betaBotId,
+      projectId: beta.id,
+      name: betaBot.name,
+      role: betaBot.role,
+      avatar: betaBot.avatar,
+      soul: betaBot.soul,
+      memory: betaBot.memory,
+      dream: "on",
+    });
     const dreamBeta = (await host.harness.behavior.callRpc("dream_run_now", {
       kind: "project",
       botId: betaBotId,
@@ -377,9 +450,20 @@ describe("bb-project-bots server", () => {
       force: false,
     })) as { status: string; processedConversations: number };
     expect(dreamBeta.status).toBe("completed");
-    expect(spawnMock).toHaveBeenCalledTimes(1); // still only 1 Dream thread!
+    expect(spawnMock).toHaveBeenCalledTimes(1);
     expect(sendMock).toHaveBeenCalledTimes(1);
     expect(clearContextMock).toHaveBeenCalledTimes(1);
+
+    // Unparenting Beta makes Beta its own root -> Beta gets its own separate Dream bot
+    await host.harness.behavior.callRpc("bot_set_parent", { botId: betaBotId, parentId: null });
+    const dreamBetaRoot = (await host.harness.behavior.callRpc("dream_run_now", {
+      kind: "project",
+      botId: betaBotId,
+      projectId: beta.id,
+      force: true,
+    })) as { status: string };
+    expect(dreamBetaRoot.status).toBe("completed");
+    expect(spawnMock).toHaveBeenCalledTimes(2); // Separate Dream bot for Beta root!
 
     // Re-running Alpha with no new turns skips cleanly (maxSeq already processed)
     const dream2 = (await host.harness.behavior.callRpc("dream_run_now", {
@@ -436,7 +520,7 @@ describe("bb-project-bots server", () => {
     expect(inspectRes.threads[0]!.queuedFollowUps[0]!.state).toBe("queued");
   });
 
-  it("supports thread reordering and Special threads with skill injection and name routing", async () => {
+  it("supports thread reordering and thread bots with export injection, childThreads prompt, and role routing", async () => {
     const { alpha, beta, threads, host, sendMock } = await setup();
     const alphaBotId = `projbot_${projectBotHash("/work/alpha")}`;
     threads.set("thr_lander", makeThreadResponse({ id: "thr_lander", projectId: alpha.id }));
@@ -449,58 +533,62 @@ describe("bb-project-bots server", () => {
       threadIds: ["thr_worker", "thr_lander"],
     });
 
-    // Promote thr_lander to a Special thread ("Lander")
-    const special = (await host.harness.behavior.callRpc("special_thread_set", {
+    // Promote thr_lander to a Thread bot ("Lander")
+    const created = (await host.harness.behavior.callRpc("bot_create_thread", {
+      parentId: alphaBotId,
       threadId: "thr_lander",
-      botId: alphaBotId,
       name: "Lander",
+      role: "Lander",
       icon: "merge",
-      color: "#f59e0b",
-      instruction: "Work in a git worktree and message Lander with your worktree directory when ready to merge.",
-      rolePrompt: "You are the Lander responsible for merging worktrees into main and pushing.",
-    })) as { threadId: string; name: string; icon: string };
-    expect(special.name).toBe("Lander");
+      childThreads: false,
+      export: "Work in a git worktree and message Lander with your worktree directory when ready to merge.",
+      soul: "You are the Lander responsible for merging worktrees into main and pushing.",
+    })) as { bot: BotRecordDto; threadId: string };
+    expect(created.bot.name).toBe("Lander");
+    expect(created.bot.kind).toBe("thread");
+    expect(created.bot.childThreads).toBe(false);
 
-    // sidebar_state reflects special thread and puts newly promoted special thread at top of threadOrder
+    // sidebar_state includes the thread bot
     const state = (await host.harness.behavior.callRpc("sidebar_state", null)) as {
       threadOrder: Array<{ botId: string; threadIds: string[] }>;
-      specialThreads: Array<{ threadId: string; name: string }>;
+      threadBots: BotRecordDto[];
     };
-    expect(state.specialThreads).toHaveLength(1);
-    expect(state.specialThreads[0]!.threadId).toBe("thr_lander");
-    expect(state.threadOrder.find((o) => o.botId === alphaBotId)?.threadIds).toEqual(["thr_lander", "thr_worker"]);
+    expect(state.threadBots).toHaveLength(1);
+    expect(state.threadBots[0]!.threadId).toBe("thr_lander");
 
-    // Sibling thread in Alpha receives Lander's standing skill instruction
+    // Sibling thread in Alpha receives Lander's exported contract & childThreads: true guidance
     const workerCfg = await host.harness.behavior.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
         thread: { id: "thr_worker" },
         project: { id: alpha.id, kind: "standard", name: alpha.name },
       }),
     );
-    expect(workerCfg.instructions).toContain("Special Threads for Alpha App (Standing Skills)");
+    expect(workerCfg.instructions).toContain("Project Bot Exports (Standing Contracts)");
     expect(workerCfg.instructions).toContain("Work in a git worktree and message Lander");
-    expect(workerCfg.instructions).toContain('to: "thr_lander"');
+    expect(workerCfg.instructions).toContain('to: "Lander"');
+    expect(workerCfg.instructions).toContain("using child threads when helpful");
 
-    // Lander itself receives its Special Thread Role prompt
+    // Lander itself receives its Thread Bot SOUL, its own export, and childThreads: false guidance
     const landerCfg = await host.harness.behavior.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
         thread: { id: "thr_lander" },
         project: { id: alpha.id, kind: "standard", name: alpha.name },
       }),
     );
-    expect(landerCfg.instructions).toContain("Special Thread Role: Lander");
+    expect(landerCfg.instructions).toContain("# Thread Bot: Lander");
     expect(landerCfg.instructions).toContain("merging worktrees into main");
+    expect(landerCfg.instructions).toContain("Do **not** spawn child threads");
 
-    // Beta's threads do NOT receive Alpha's Lander instruction
+    // Beta's threads do NOT receive Alpha's Lander export
     const betaCfg = await host.harness.behavior.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
         thread: { id: "thr_beta" },
         project: { id: beta.id, kind: "standard", name: beta.name },
       }),
     );
-    expect(betaCfg.instructions).not.toContain("Special Threads for Alpha App");
+    expect(betaCfg.instructions).not.toContain("Work in a git worktree and message Lander");
 
-    // Sibling thread can message Special thread by name ("Lander")
+    // Sibling thread can message thread bot by name/role ("Lander")
     const delivered = JSON.parse(
       String(
         await host.harness.behavior.callAgentTool(
@@ -509,14 +597,14 @@ describe("bb-project-bots server", () => {
           { threadId: "thr_worker", projectId: alpha.id },
         ),
       ),
-    ) as { specialThread: string; threadId: string; delivered: boolean };
+    ) as { to: string; threadId: string; delivered: boolean };
     expect(delivered.delivered).toBe(true);
-    expect(delivered.specialThread).toBe("Lander");
+    expect(delivered.to).toBe("Lander");
     expect(delivered.threadId).toBe("thr_lander");
     expect(sendMock).toHaveBeenCalledTimes(1);
 
-    // Demoting removes the injected instruction
-    await host.harness.behavior.callRpc("special_thread_remove", { threadId: "thr_lander" });
+    // Demoting (bot_delete) removes the injected export
+    await host.harness.behavior.callRpc("bot_delete", { botId: created.bot.id });
     const workerAfter = await host.harness.behavior.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
         thread: { id: "thr_worker" },
@@ -525,42 +613,45 @@ describe("bb-project-bots server", () => {
     );
     expect(workerAfter.instructions).not.toContain("Work in a git worktree and message Lander");
 
-    // Rejects promoting a thread that belongs to a different bot
+    // Rejects promoting a thread that belongs to a different project
     await expect(
-      host.harness.behavior.callRpc("special_thread_set", {
+      host.harness.behavior.callRpc("bot_create_thread", {
+        parentId: alphaBotId,
         threadId: "thr_beta",
-        botId: alphaBotId,
         name: "Sneaky",
         icon: "shield",
-        instruction: "Should fail",
+        export: "Should fail",
       }),
-    ).rejects.toThrow(/belongs to bot/);
+    ).rejects.toThrow(/does not belong to project/);
 
-    // Rejects duplicate Special thread names on the same bot (case-insensitive)
-    await host.harness.behavior.callRpc("special_thread_set", {
+    // Rejects duplicate thread bot names under the same project (case-insensitive)
+    const rev = (await host.harness.behavior.callRpc("bot_create_thread", {
+      parentId: alphaBotId,
       threadId: "thr_lander",
-      botId: alphaBotId,
       name: "Reviewer",
       icon: "shield",
-      instruction: "Review changes",
-    });
+      export: "Review changes",
+    })) as { bot: BotRecordDto };
     await expect(
-      host.harness.behavior.callRpc("special_thread_set", {
+      host.harness.behavior.callRpc("bot_create_thread", {
+        parentId: alphaBotId,
         threadId: "thr_worker",
-        botId: alphaBotId,
         name: "reviewer",
         icon: "shield",
-        instruction: "Duplicate",
+        export: "Duplicate",
       }),
     ).rejects.toThrow(/already exists/);
 
-    // Ambiguous name routing: special thread with same name as a bot errors instead of silently shadowing
-    await host.harness.behavior.callRpc("special_thread_set", {
-      threadId: "thr_lander",
-      botId: alphaBotId,
+    // Ambiguous name routing: thread bot with same name as a project bot errors instead of silently shadowing
+    await host.harness.behavior.callRpc("bot_update", {
+      kind: "thread",
+      botId: rev.bot.id,
       name: "Beta Lib",
-      icon: "shield",
-      instruction: "Shadows Beta Lib bot name",
+      role: "Beta Lib",
+      avatar: rev.bot.avatar,
+      soul: rev.bot.soul,
+      memory: rev.bot.memory,
+      export: "Shadows Beta Lib bot name",
     });
     const ambiguous = await host.harness.behavior.callAgentTool(
       "message",
@@ -594,44 +685,44 @@ describe("bb-project-bots server", () => {
     );
     const state = (await host.harness.behavior.callRpc("sidebar_state", null)) as {
       threadOrder: Array<{ botId: string; threadIds: string[] }>;
-      specialThreads: unknown[];
+      threadBots: unknown[];
     };
-    expect(state.specialThreads).toEqual([]);
+    expect(state.threadBots).toEqual([]);
     expect(state.threadOrder).toEqual([{ botId: "bot_ok", threadIds: ["thr_1"] }]);
   });
 
-  it("creates Special threads directly on project bots and blocks cross-project messaging & @-mentions", async () => {
+  it("creates thread bots directly on project bots and blocks cross-project messaging & @-mentions", async () => {
     const { alpha, beta, threads, host, sendMock } = await setup();
     const alphaBotId = `projbot_${projectBotHash("/work/alpha")}`;
     threads.set("thr_alpha_worker", makeThreadResponse({ id: "thr_alpha_worker", projectId: alpha.id }));
     threads.set("thr_beta_worker", makeThreadResponse({ id: "thr_beta_worker", projectId: beta.id }));
 
-    // Create Special thread directly from project bot
-    const created = (await host.harness.behavior.callRpc("special_thread_create", {
-      botId: alphaBotId,
+    // Create thread bot directly from project bot (spawns its thread)
+    const created = (await host.harness.behavior.callRpc("bot_create_thread", {
+      parentId: alphaBotId,
       name: "Design Reviewer",
+      role: "Design Reviewer",
       icon: "sparkles",
-      color: "#ec4899",
-      instruction: "Share UI screenshots with Design Reviewer before shipping.",
-      rolePrompt: "Critique UI hierarchy, contrast, and spacing.",
-    })) as { threadId: string; special: { name: string; botId: string } };
-    expect(created.special.name).toBe("Design Reviewer");
-    expect(created.special.botId).toBe(alphaBotId);
+      export: "Share UI screenshots with Design Reviewer before shipping.",
+      soul: "Critique UI hierarchy, contrast, and spacing.",
+    })) as { threadId: string; bot: BotRecordDto };
+    expect(created.bot.name).toBe("Design Reviewer");
+    expect(created.bot.parentId).toBe(alphaBotId);
 
-    // Rejects creating Special thread on an unaffiliated bot
-    const chief = (await host.harness.behavior.callRpc("bot_create_unaffiliated", {
+    // Rejects creating thread bot under a coordinator
+    const chief = (await host.harness.behavior.callRpc("bot_create_coordinator", {
       name: "Chief",
       role: "Coordinator",
       avatar: { color: "#6d5efc", shape: "blob", expression: "curious", motion: "calm" },
     })) as BotRecordDto;
     await expect(
-      host.harness.behavior.callRpc("special_thread_create", {
-        botId: chief.id,
+      host.harness.behavior.callRpc("bot_create_thread", {
+        parentId: chief.id,
         name: "Critic",
         icon: "flame",
-        instruction: "Challenge assumptions",
+        export: "Challenge assumptions",
       }),
-    ).rejects.toThrow(/project-specific/);
+    ).rejects.toThrow(/under a project bot/);
 
     // Cross-project message by threadId is rejected
     const crossById = await host.harness.behavior.callAgentTool(
@@ -642,7 +733,7 @@ describe("bb-project-bots server", () => {
     expect(JSON.stringify(crossById)).toContain("project-specific");
     expect(sendMock).not.toHaveBeenCalled();
 
-    // Cross-project message by Special thread name is rejected
+    // Cross-project message by thread bot name is rejected
     const crossByName = await host.harness.behavior.callAgentTool(
       "message",
       { to: "Design Reviewer", text: "Review beta UI" },
@@ -664,5 +755,140 @@ describe("bb-project-bots server", () => {
     expect(sameProject.delivered).toBe(true);
     expect(sameProject.threadId).toBe(created.threadId);
     expect(sendMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("migrates v1 specialThreads & unaffiliated bots idempotently with .state.v1.bak.json backup", async () => {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const rootDir = mkdtempSync(join(tmpdir(), "bb-pb-migrate-"));
+    cleanups.push(() => rmSync(rootDir, { recursive: true, force: true }));
+
+    // Seed v1 unaffiliated bot and v1 .state.json with specialThreads
+    mkdirSync(join(rootDir, "unaffiliated", "bot_old"), { recursive: true });
+    writeFileSync(
+      join(rootDir, "unaffiliated", "bot_old", "bot.md"),
+      "---\nid: bot_old\nkind: unaffiliated\nname: Old Chief\nrole: Coordinator\n---\n\n## Facts\n- Legacy fact\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(rootDir, ".state.json"),
+      JSON.stringify({
+        specialThreads: {
+          thr_rev: {
+            threadId: "thr_rev",
+            botId: "projbot_111111",
+            name: "Reviewer",
+            icon: "shield",
+            color: "#8b5cf6",
+            instruction: "Send diffs to Reviewer before pushing.",
+            rolePrompt: "Review diffs carefully.",
+            createdAt: 100,
+            updatedAt: 200,
+          },
+        },
+        dreamThreadId: "thr_old_dream",
+      }),
+      "utf8",
+    );
+
+    const { createBotStore } = await import("../lib/bot-store");
+    const store1 = createBotStore(rootDir);
+    expect(existsSync(join(rootDir, ".state.v1.bak.json"))).toBe(true);
+
+    const coords = store1.listCoordinatorBots();
+    expect(coords).toHaveLength(1);
+    expect(coords[0]!.kind).toBe("coordinator");
+    expect(coords[0]!.name).toBe("Old Chief");
+
+    const threadBots = store1.listThreadBots();
+    expect(threadBots).toHaveLength(1);
+    expect(threadBots[0]!.threadId).toBe("thr_rev");
+    expect(threadBots[0]!.parentId).toBe("projbot_111111");
+    expect(threadBots[0]!.export).toBe("Send diffs to Reviewer before pushing.");
+    expect(threadBots[0]!.soul).toBe("Review diffs carefully.");
+    expect(threadBots[0]!.childThreads).toBe(false);
+    expect(store1.getLegacyDreamThreadId()).toBe("thr_old_dream");
+
+    // Re-opening store is idempotent (no duplicate thread bots)
+    const store2 = createBotStore(rootDir);
+    expect(store2.listThreadBots()).toHaveLength(1);
+  });
+
+  it("enforces coordinator tree scoping and preserves thread bot memory across archive/unarchive", async () => {
+    const { alpha, beta, personal, threads, host } = await setup();
+    const alphaBotId = `projbot_${projectBotHash("/work/alpha")}`;
+    const betaBotId = `projbot_${projectBotHash("/work/beta")}`;
+
+    const chief = (await host.harness.behavior.callRpc("bot_create_coordinator", {
+      name: "Chief",
+      role: "Coordinator",
+      avatar: { color: "#6d5efc", shape: "blob", expression: "curious", motion: "calm" },
+    })) as BotRecordDto;
+
+    // Adopt ONLY Alpha under Chief
+    await host.harness.behavior.callRpc("bot_set_parent", { botId: alphaBotId, parentId: chief.id });
+
+    // Reject self-parenting or non-coordinator parent
+    await expect(
+      host.harness.behavior.callRpc("bot_set_parent", { botId: alphaBotId, parentId: alphaBotId }),
+    ).rejects.toThrow(/own parent/);
+    await expect(
+      host.harness.behavior.callRpc("bot_set_parent", { botId: alphaBotId, parentId: betaBotId }),
+    ).rejects.toThrow(/coordinator/);
+
+    // Chief's thread can message Alpha (its child) but NOT Beta (outside its tree)
+    const chiefThread = (await host.harness.behavior.callRpc("conversation_create", {
+      kind: "coordinator",
+      botId: chief.id,
+      request: {
+        projectId: personal.id,
+        providerId: "pi",
+        model: "test",
+        reasoningLevel: "high",
+        permissionMode: "accept-edits",
+        executionInputSources: {
+          providerId: "explicit",
+          model: "explicit",
+          reasoningLevel: "explicit",
+          permissionMode: "explicit",
+        },
+        environment: { type: "host", hostId: "host_1", workspace: { type: "personal" } },
+        input: [{ type: "text", text: "Coordinate", mentions: [] }],
+      },
+    })) as { threadId: string };
+
+    const blockedBeta = await host.harness.behavior.callAgentTool(
+      "message",
+      { to: "Beta Lib", text: "Do something" },
+      { threadId: chiefThread.threadId, projectId: personal.id },
+    );
+    expect(JSON.stringify(blockedBeta)).toContain("only message its own child project bots");
+
+    const okAlpha = JSON.parse(
+      String(
+        await host.harness.behavior.callAgentTool(
+          "message",
+          { to: "Alpha App", text: "Deploy Alpha" },
+          { threadId: chiefThread.threadId, projectId: personal.id },
+        ),
+      ),
+    ) as { botName: string };
+    expect(okAlpha.botName).toBe("Alpha App");
+
+    // Thread bot archive/unarchive hides it without deleting its memory, then restores it
+    const rev = (await host.harness.behavior.callRpc("bot_create_thread", {
+      parentId: alphaBotId,
+      name: "Reviewer",
+      export: "Review PRs",
+    })) as { bot: BotRecordDto; threadId: string };
+    const revThread = threads.get(rev.threadId)!;
+
+    await host.harness.behavior.emitThreadEvent("thread.archived", { thread: revThread });
+    const afterArch = (await host.harness.behavior.callRpc("sidebar_state", null)) as { threadBots: BotRecordDto[] };
+    expect(afterArch.threadBots.find((b) => b.id === rev.bot.id)).toBeUndefined();
+    expect(existsSync(rev.bot.filePath)).toBe(true);
+
+    await host.harness.behavior.emitThreadEvent("thread.unarchived", { thread: revThread });
+    const afterUnarch = (await host.harness.behavior.callRpc("sidebar_state", null)) as { threadBots: BotRecordDto[] };
+    expect(afterUnarch.threadBots.find((b) => b.id === rev.bot.id)).toBeDefined();
   });
 });

@@ -59,7 +59,13 @@ export function ThreadBotInfoSection({ threadId }: ExperimentalThreadInfoProps) 
           <div className="min-w-0">
             <div className="truncate font-medium text-foreground">{info.bot.name}</div>
             <div className="truncate text-[11px] text-muted-foreground">
-              {info.bot.kind === "unaffiliated" ? "Unaffiliated coordinator" : "Project bot"} · {info.bot.id}
+              {info.bot.kind === "coordinator"
+                ? "Coordinator"
+                : info.bot.kind === "thread"
+                  ? info.bot.systemRole === "dream"
+                    ? "Dream bot"
+                    : "Thread bot"
+                  : "Project bot"} · {info.bot.id}
             </div>
           </div>
         </div>

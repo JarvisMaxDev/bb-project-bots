@@ -4,7 +4,7 @@
  * without pulling the contract schema.
  */
 
-export const AVATAR_SHAPE_IDS = ["round", "blob", "squircle", "capsule", "triangle", "hexagon", "cloud", "droplet"] as const;
+export const AVATAR_SHAPE_IDS = ["round", "blob", "squircle", "capsule", "triangle", "hexagon", "cloud", "droplet", "moon"] as const;
 export const AVATAR_EXPRESSION_IDS = [
   "curious", "happy", "focused", "sleepy",
   "neutral", "surprised", "excited", "laughing", "angry", "sad", "scared",
@@ -45,6 +45,7 @@ export const AVATAR_SHAPES: Array<{ id: (typeof AVATAR_SHAPE_IDS)[number]; label
   { id: "hexagon", label: "Hexagon" },
   { id: "cloud", label: "Cloud" },
   { id: "droplet", label: "Droplet" },
+  { id: "moon", label: "Moon" },
 ];
 
 export const AVATAR_EXPRESSIONS: Array<{ id: (typeof AVATAR_EXPRESSION_IDS)[number]; label: string }> = [
@@ -85,6 +86,17 @@ export type BotAvatar = {
 const ROUND_PATH = "M50 4A46 46 0 1 1 49.99 4Z";
 const BLOB_PATH = "M50 4C69 2 89 13 94 32C99 51 91 76 74 89C58 101 32 96 17 82C2 68 3 43 12 25C20 9 34 6 50 4Z";
 const SQUIRCLE_PATH = "M50 5C70 5 82 6 90 14C98 22 99 34 99 50C99 66 98 78 90 86C82 94 70 95 50 95C30 95 18 94 10 86C2 78 1 66 1 50C1 34 2 22 10 14C18 6 30 5 50 5Z";
+const MOON_PATH = "M62 8A42 42 0 1 0 92 66A34 34 0 1 1 62 8Z";
+
+export const EXPORT_MAX_CHARS = 600;
+export const EXPORT_TOTAL_MAX_CHARS = 3000;
+
+export const DREAM_AVATAR: BotAvatar = {
+  color: "#f0b429",
+  shape: "moon",
+  expression: "sleepy",
+  motion: "calm",
+};
 
 export function shapePath(shape: BotAvatar["shape"]): string {
   if (shape === "blob") return BLOB_PATH;
@@ -96,6 +108,7 @@ export function shapePath(shape: BotAvatar["shape"]): string {
     return "M18 58C10 58 8 46 18 42C16 28 32 22 42 30C48 16 72 16 80 30C94 28 98 46 88 52C96 62 88 74 74 70C66 80 38 80 28 68C16 72 12 64 18 58Z";
   }
   if (shape === "droplet") return "M50 8C76 32 80 48 80 66A30 30 0 1 1 20 66C20 48 24 32 50 8Z";
+  if (shape === "moon") return MOON_PATH;
   return ROUND_PATH;
 }
 
@@ -106,6 +119,7 @@ export function eyeFitTransform(shape: BotAvatar["shape"]): string | undefined {
   if (shape === "hexagon") return "translate(50 50) scale(0.84) translate(-50 -50)";
   if (shape === "cloud") return "translate(50 56) scale(0.76) translate(-50 -45)";
   if (shape === "droplet") return "translate(50 60) scale(0.7) translate(-50 -45)";
+  if (shape === "moon") return "translate(36 58) scale(0.56) translate(-50 -45)";
   return undefined;
 }
 
@@ -131,9 +145,10 @@ function pick<T>(items: readonly T[], random: () => number): T {
 
 /** One full roll of color/shape/expression/motion. Caller must lazy-init so drafts stay put. */
 export function randomAvatar(random: () => number = Math.random): BotAvatar {
+  const regularShapes = AVATAR_SHAPE_IDS.filter((s) => s !== "moon");
   return {
     color: pick(AVATAR_COLORS, random),
-    shape: pick(AVATAR_SHAPE_IDS, random),
+    shape: pick(regularShapes, random),
     expression: pick(AVATAR_EXPRESSION_IDS, random),
     motion: pick(AVATAR_MOTION_IDS, random),
   };

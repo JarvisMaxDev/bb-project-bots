@@ -1,30 +1,62 @@
 import { useState } from "react";
-import type { BotRecordDto } from "../contract";
-import { randomAvatar, type BotAvatar } from "../lib/appearance";
 import * as Popover from "@radix-ui/react-popover";
+import type { BotKindDto, BotRecordDto, ThreadBotIconId } from "../contract";
+import { EXPORT_MAX_CHARS, randomAvatar, type BotAvatar } from "../lib/appearance";
+import { usePortalScopeProps } from "../lib/portal-scope";
 import { AvatarAppearance } from "./avatar-appearance";
 import { BotIcon } from "./bot-icon";
+import { SPECIAL_THREAD_PRESETS, SpecialThreadBadgeIcon } from "./special-thread-icon";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { usePortalScopeProps } from "../lib/portal-scope";
 
 export type BotEditorTarget =
-  | { mode: "create-unaffiliated" }
+  | { mode: "create-coordinator" }
+  | {
+      mode: "create-thread";
+      parentBotId: string;
+      parentBotName: string;
+      threadId?: string;
+    }
   | { mode: "edit"; bot: BotRecordDto; initialTab?: "identity" | "memory" };
 
 export function BotEditorDialog({
   target,
+  coordinators,
   onClose,
-  onCreateUnaffiliated,
+  onCreateCoordinator,
+  onCreateThreadBot,
   onUpdateBot,
-  onDeleteUnaffiliated,
+  onDeleteBot,
 }: {
   target: BotEditorTarget;
+  coordinators: BotRecordDto[];
   onClose: () => void;
-  onCreateUnaffiliated: (input: { name: string; role: string; avatar: BotAvatar; soul: string; memory: string }) => Promise<void>;
+  onCreateCoordinator: (input: {
+    name: string;
+    role: string;
+    avatar: BotAvatar;
+    soul: string;
+    memory: string;
+    childThreads: boolean;
+    dream: "on" | "off";
+    export?: string;
+  }) => Promise<void>;
+  onCreateThreadBot: (input: {
+    parentId: string;
+    threadId?: string;
+    name: string;
+    role: string;
+    icon?: ThreadBotIconId;
+    avatar: BotAvatar;
+    soul: string;
+    memory: string;
+    childThreads: boolean;
+    dream: "on" | "off";
+    export?: string;
+  }) => Promise<void>;
   onUpdateBot: (input: {
-    kind: "project" | "unaffiliated";
+    kind: BotKindDto;
     botId: string;
     projectId?: string;
     name: string;
@@ -32,24 +64,60 @@ export function BotEditorDialog({
     avatar: BotAvatar;
     soul: string;
     memory: string;
+    parentId?: string | null;
+    childThreads: boolean;
+    dream: "on" | "off";
+    export: string | null;
+    icon?: ThreadBotIconId | null;
   }) => Promise<void>;
-  onDeleteUnaffiliated: (botId: string) => Promise<void>;
+  onDeleteBot: (botId: string) => Promise<void>;
 }) {
-  const isCreate = target.mode === "create-unaffiliated";
+  const isCreateCoordinator = target.mode === "create-coordinator";
+  const isCreateThread = target.mode === "create-thread";
+  const isCreate = isCreateCoordinator || isCreateThread;
   const initialBot = target.mode === "edit" ? target.bot : null;
-  const isUnaffiliated = isCreate || initialBot?.kind === "unaffiliated";
+  const kind: BotKindDto = isCreateCoordinator
+    ? "coordinator"
+    : isCreateThread
+      ? "thread"
+      : initialBot!.kind;
+  const isDreamBot = initialBot?.systemRole === "dream";
   const portalScope = usePortalScopeProps();
 
   const [tab, setTab] = useState<"identity" | "memory">(
     target.mode === "edit" && target.initialTab ? target.initialTab : "identity",
   );
   const [name, setName] = useState(initialBot?.name ?? "");
-  const [role, setRole] = useState(initialBot?.role ?? (isCreate ? "Coordinator" : "Project Bot"));
+  const [role, setRole] = useState(
+    initialBot?.role ??
+      (isCreateCoordinator ? "Coordinator" : isCreateThread ? "" : "Project Bot"),
+  );
   const [avatar, setAvatar] = useState<BotAvatar>(() => initialBot?.avatar ?? randomAvatar());
+  const [icon, setIcon] = useState<ThreadBotIconId | undefined>(initialBot?.icon);
+  const [parentId, setParentId] = useState<string>(initialBot?.parentId ?? "");
+  const [childThreads, setChildThreads] = useState<boolean>(
+    initialBot?.childThreads ?? (kind !== "thread"),
+  );
+  const [dream, setDream] = useState<"on" | "off">(
+    isDreamBot ? "off" : (initialBot?.dream ?? "off"),
+  );
+  const [exportText, setExportText] = useState<string>(initialBot?.export ?? "");
   const [soul, setSoul] = useState(initialBot?.soul ?? "");
-  const [memory, setMemory] = useState(initialBot?.memory ?? "## Facts\n\n## Lessons\n\n## Preferences\n");
+  const [memory, setMemory] = useState(
+    initialBot?.memory ?? "## Facts\n\n## Lessons\n\n## Preferences\n",
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const applyPreset = (preset: (typeof SPECIAL_THREAD_PRESETS)[number]) => {
+    setName(preset.name);
+    setRole(preset.name);
+    setIcon(preset.icon);
+    setAvatar((prev) => ({ ...prev, color: preset.color }));
+    setExportText(preset.instruction);
+    setSoul(preset.rolePrompt);
+    setChildThreads(false);
+  };
 
   const handleSave = async () => {
     const trimmedName = name.trim();
@@ -59,9 +127,33 @@ export function BotEditorDialog({
     }
     setSaving(true);
     setError(null);
+    const trimmedExport = exportText.trim();
     try {
-      if (isCreate) {
-        await onCreateUnaffiliated({ name: trimmedName, role: role.trim(), avatar, soul, memory });
+      if (isCreateCoordinator) {
+        await onCreateCoordinator({
+          name: trimmedName,
+          role: role.trim(),
+          avatar,
+          soul,
+          memory,
+          childThreads,
+          dream,
+          ...(trimmedExport ? { export: trimmedExport } : {}),
+        });
+      } else if (isCreateThread) {
+        await onCreateThreadBot({
+          parentId: target.parentBotId,
+          ...(target.threadId ? { threadId: target.threadId } : {}),
+          name: trimmedName,
+          role: role.trim() || trimmedName,
+          ...(icon ? { icon } : {}),
+          avatar,
+          soul,
+          memory,
+          childThreads,
+          dream,
+          ...(trimmedExport ? { export: trimmedExport } : {}),
+        });
       } else if (initialBot) {
         await onUpdateBot({
           kind: initialBot.kind,
@@ -72,6 +164,11 @@ export function BotEditorDialog({
           avatar,
           soul,
           memory,
+          ...(initialBot.kind === "project" ? { parentId: parentId || null } : {}),
+          childThreads,
+          dream: isDreamBot ? "off" : dream,
+          export: isDreamBot ? null : (trimmedExport || null),
+          ...(initialBot.kind === "thread" ? { icon: icon ?? null } : {}),
         });
       }
       onClose();
@@ -83,11 +180,11 @@ export function BotEditorDialog({
   };
 
   const handleDelete = async () => {
-    if (!initialBot || initialBot.kind !== "unaffiliated") return;
+    if (!initialBot || initialBot.kind === "project" || isDreamBot) return;
     setSaving(true);
     setError(null);
     try {
-      await onDeleteUnaffiliated(initialBot.id);
+      await onDeleteBot(initialBot.id);
       onClose();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -95,23 +192,50 @@ export function BotEditorDialog({
     }
   };
 
+  const title = isCreateCoordinator
+    ? "New coordinator bot"
+    : isCreateThread
+      ? target.threadId
+        ? `Promote to thread bot · ${target.parentBotName}`
+        : `New thread bot · ${target.parentBotName}`
+      : initialBot?.kind === "project"
+        ? `Edit project bot · ${initialBot.name}`
+        : initialBot?.kind === "thread"
+          ? `Edit thread bot · ${initialBot.name}`
+          : `Edit coordinator · ${initialBot?.name ?? ""}`;
+
+  const description =
+    kind === "coordinator"
+      ? "Coordinator bot. Optionally adopts project bots as children and delegates work by messaging them."
+      : kind === "thread"
+        ? "Thread bot owning one thread (and optional child threads). Its export is injected into sibling threads on this project."
+        : "Project bot stored in ~/.bb/project-bots/ as frontmatter + markdown memory.";
+
+  const exportOverCap = exportText.trim().length > EXPORT_MAX_CHARS;
+
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
       <DialogContent className="max-h-[88vh] flex flex-col sm:max-w-lg" onOpenAutoFocus={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle>
-            {isCreate
-              ? "New unaffiliated bot"
-              : initialBot?.kind === "project"
-                ? `Edit project bot · ${initialBot.name}`
-                : `Edit bot · ${initialBot?.name ?? ""}`}
-          </DialogTitle>
-          <DialogDescription>
-            {isUnaffiliated
-              ? "Coordinator bot living in its own directory. Coordinates across projects by talking to other bots."
-              : "Project bot stored in ~/.bb/project-bots/ as frontmatter + markdown memory."}
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+
+        {isCreateThread ? (
+          <div className="flex flex-wrap gap-1.5 border-b border-border pb-2.5">
+            {SPECIAL_THREAD_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyPreset(preset)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs hover:bg-muted transition-colors"
+              >
+                <SpecialThreadBadgeIcon icon={preset.icon} color={preset.color} size="sm" />
+                <span>{preset.name}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         <div className="flex items-center gap-3 border-b border-border pb-3">
           <div className="flex items-center gap-1">
@@ -145,13 +269,13 @@ export function BotEditorDialog({
           <div className="flex-1 space-y-1.5">
             <Input
               aria-label="Bot name"
-              placeholder={isCreate ? "e.g. Chief of Staff" : "Bot name"}
+              placeholder={isCreateCoordinator ? "e.g. Chief of Staff" : isCreateThread ? "e.g. Reviewer" : "Bot name"}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
             <Input
               aria-label="Bot role"
-              placeholder="Role (e.g. Coordinator, Project Bot)"
+              placeholder="Short role (e.g. Coordinator, Reviewer, Lander)"
               value={role}
               onChange={(e) => setRole(e.target.value)}
             />
@@ -170,13 +294,76 @@ export function BotEditorDialog({
         <div className="min-h-0 flex-1 overflow-y-auto space-y-3 py-1">
           {tab === "identity" ? (
             <>
+              {kind === "project" && coordinators.length > 0 ? (
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted-foreground" htmlFor="pb-parent">
+                    Parent coordinator
+                  </label>
+                  <select
+                    id="pb-parent"
+                    className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    value={parentId}
+                    onChange={(e) => setParentId(e.target.value)}
+                  >
+                    <option value="">None (Root project bot)</option>
+                    {coordinators.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}{c.role ? ` · ${c.role}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              {!isDreamBot ? (
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={childThreads}
+                      onChange={(e) => setChildThreads(e.target.checked)}
+                    />
+                    <span>Work through child threads</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={dream === "on"}
+                      onChange={(e) => setDream(e.target.checked ? "on" : "off")}
+                    />
+                    <span>Dream Mode enabled</span>
+                  </label>
+                </div>
+              ) : null}
+
+              {!isDreamBot ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-muted-foreground" htmlFor="pb-export">
+                      Export (optional — injected into other threads of the project)
+                    </label>
+                    <span className={`text-[11px] tabular-nums ${exportOverCap ? "text-amber-400" : "text-muted-foreground"}`}>
+                      {exportText.trim().length} / {EXPORT_MAX_CHARS}
+                    </span>
+                  </div>
+                  <textarea
+                    id="pb-export"
+                    rows={3}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    placeholder='e.g. All merges to main go through Lander: message({ to: "Lander", text: branch + summary }).'
+                    value={exportText}
+                    onChange={(e) => setExportText(e.target.value)}
+                  />
+                </div>
+              ) : null}
+
               <div className="space-y-1">
                 <label className="text-xs font-medium text-muted-foreground" htmlFor="pb-soul">
                   SOUL / Instructions
                 </label>
                 <textarea
                   id="pb-soul"
-                  rows={6}
+                  rows={5}
                   className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   placeholder="Describe this bot's focus, tone, and responsibilities..."
                   value={soul}
@@ -218,9 +405,9 @@ export function BotEditorDialog({
 
         <DialogFooter className="flex items-center justify-between gap-2 border-t border-border pt-3">
           <div>
-            {!isCreate && initialBot?.kind === "unaffiliated" ? (
+            {!isCreate && initialBot && initialBot.kind !== "project" && !isDreamBot ? (
               <Button type="button" size="sm" variant="destructive" onClick={() => void handleDelete()} disabled={saving}>
-                Delete bot
+                {initialBot.kind === "thread" ? "Demote thread bot" : "Delete coordinator"}
               </Button>
             ) : null}
           </div>
@@ -229,7 +416,7 @@ export function BotEditorDialog({
               Cancel
             </Button>
             <Button type="button" size="sm" onClick={() => void handleSave()} disabled={saving}>
-              {saving ? "Saving…" : isCreate ? "Create bot" : "Save"}
+              {saving ? "Saving…" : isCreate ? "Create" : "Save"}
             </Button>
           </div>
         </DialogFooter>

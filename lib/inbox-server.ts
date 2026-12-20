@@ -16,7 +16,7 @@ import {
   gist,
   replyText,
 } from "./inbox-questions";
-import { findBotTarget, resolveThreadBot, sendBotMessage } from "./messaging";
+import { findBotTarget, projectBotScopeId, resolveThreadBot, sendBotMessage } from "./messaging";
 
 const NOT_OPEN = "These questions are no longer open";
 const THREAD_ID_RE = /^thr_[a-zA-Z0-9_-]+$/;
@@ -634,12 +634,18 @@ export function createInboxService(
       if (to === ctx.threadId) {
         return errorResult("Cannot send a message to your own thread.");
       }
+      const senderResolved = await resolveThreadBot(bb, store, ctx.threadId, false);
       const senderBot = await resolveBotSummary(ctx.threadId);
-      const targetSpecial = store.getSpecialThread(to);
-      if (targetSpecial) {
-        if (!senderBot || senderBot.kind !== "project" || senderBot.id !== targetSpecial.botId) {
+      const targetThreadBot = store.findThreadBotByThreadId(to, false);
+      if (targetThreadBot) {
+        if (targetThreadBot.systemRole === "dream") {
+          return errorResult("Dream bots cannot be messaged directly.");
+        }
+        const targetScope = projectBotScopeId(targetThreadBot, store);
+        const senderScope = senderResolved ? projectBotScopeId(senderResolved.bot, store) : null;
+        if (targetScope && senderScope !== targetScope) {
           return errorResult(
-            `Special thread "${targetSpecial.name}" (${targetSpecial.threadId}) is project-specific and cannot be messaged from another project.`,
+            `Thread bot "${targetThreadBot.name}" (${targetThreadBot.threadId}) is project-specific and cannot be messaged from another project.`,
           );
         }
       }
@@ -679,76 +685,84 @@ export function createInboxService(
       });
     }
 
-    // 4. Special thread name match on the sender's own project bot (e.g. to: "Lander")
+    // 4. Thread bot name/role match on the sender's own project (e.g. to: "Lander")
+    const senderResolved = await resolveThreadBot(bb, store, ctx.threadId, false);
     const senderBot = await resolveBotSummary(ctx.threadId);
+    const senderScope = senderResolved ? projectBotScopeId(senderResolved.bot, store) : null;
     const needle = to.toLowerCase();
-    if (senderBot && senderBot.kind === "project") {
-      const matchingSpecials = store
-        .listSpecialThreadsForBot(senderBot.id)
-        .filter((s) => s.name.toLowerCase() === needle && s.threadId !== ctx.threadId);
-      if (matchingSpecials.length > 1) {
+    if (senderScope) {
+      const matchingThreadBots = store
+        .listThreadBotsForParent(senderScope, { includeArchived: false, includeDream: false })
+        .filter(
+          (b) =>
+            b.threadId &&
+            b.threadId !== ctx.threadId &&
+            (b.name.toLowerCase() === needle || b.role.toLowerCase() === needle),
+        );
+      if (matchingThreadBots.length > 1) {
         return errorResult(
-          `Multiple Special threads match "${to}" (${matchingSpecials.map((s) => s.threadId).join(", ")}). Use the exact thread ID.`,
+          `Multiple thread bots match "${to}" (${matchingThreadBots.map((b) => b.threadId).join(", ")}). Use the exact thread ID or bot ID.`,
         );
       }
-      const matchingSpecial = matchingSpecials[0];
-      if (matchingSpecial) {
-        // Check for ambiguity with a bot of the exact same name
+      const matched = matchingThreadBots[0];
+      if (matched && matched.threadId) {
+        // Check for ambiguity with a coordinator/project bot of the exact same name
         let botConflict: { bot: { id: string; name: string } } | null = null;
         try {
-          botConflict = await findBotTarget(bb, store, to);
+          const candidate = await findBotTarget(bb, store, to);
+          if (candidate.bot.id !== matched.id) botConflict = candidate;
         } catch {
           botConflict = null;
         }
         if (botConflict) {
           return errorResult(
-            `"${to}" is ambiguous: it matches both Special thread "${matchingSpecial.name}" (${matchingSpecial.threadId}) and bot "${botConflict.bot.name}" (${botConflict.bot.id}). Use the exact thread ID or bot ID.`,
+            `"${to}" is ambiguous: it matches both thread bot "${matched.name}" (${matched.threadId}) and bot "${botConflict.bot.name}" (${botConflict.bot.id}). Use the exact thread ID or bot ID.`,
           );
         }
 
-        // Verify special thread is still active (not archived or deleted)
+        // Verify backing thread is still active (not archived or deleted)
         try {
           const targetThread = (await bb.sdk.threads.get({
-            threadId: matchingSpecial.threadId,
+            threadId: matched.threadId,
           })) as { archivedAt?: number | null; deletedAt?: number | null } | null;
           if (!targetThread || targetThread.deletedAt != null || targetThread.archivedAt != null) {
-            store.removeSpecialThread(matchingSpecial.threadId);
+            store.setThreadBotArchivedByThreadId(matched.threadId, true);
             publishSidebar();
             return errorResult(
-              `Special thread "${matchingSpecial.name}" (${matchingSpecial.threadId}) is archived or deleted and has been demoted.`,
+              `Thread bot "${matched.name}" (${matched.threadId}) is archived or deleted.`,
             );
           }
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
           if (/not\s*found|404/i.test(msg)) {
-            store.removeSpecialThread(matchingSpecial.threadId);
+            store.setThreadBotArchivedByThreadId(matched.threadId, true);
             publishSidebar();
             return errorResult(
-              `Special thread "${matchingSpecial.name}" (${matchingSpecial.threadId}) no longer exists and has been demoted.`,
+              `Thread bot "${matched.name}" (${matched.threadId}) no longer exists.`,
             );
           }
           return errorResult(
-            `Could not verify Special thread "${matchingSpecial.name}" (${matchingSpecial.threadId}): ${msg}`,
+            `Could not verify thread bot "${matched.name}" (${matched.threadId}): ${msg}`,
           );
         }
 
         const framed = formatDirectThreadMessage(ctx.threadId, senderBot, text);
         try {
           await bb.sdk.threads.send({
-            threadId: matchingSpecial.threadId,
+            threadId: matched.threadId,
             mode: "queue-if-active",
             senderThreadId: ctx.threadId,
             input: [{ type: "text", text: framed, mentions: [] }],
           });
         } catch (error) {
           return errorResult(
-            `Failed to send to Special thread "${matchingSpecial.name}" (${matchingSpecial.threadId}): ${error instanceof Error ? error.message : String(error)}`,
+            `Failed to send to thread bot "${matched.name}" (${matched.threadId}): ${error instanceof Error ? error.message : String(error)}`,
           );
         }
         return JSON.stringify({
-          to: matchingSpecial.name,
-          specialThread: matchingSpecial.name,
-          threadId: matchingSpecial.threadId,
+          to: matched.name,
+          botId: matched.id,
+          threadId: matched.threadId,
           delivered: true,
         });
       }
@@ -768,13 +782,17 @@ export function createInboxService(
       );
       return JSON.stringify(delivered);
     } catch (error) {
-      // If no bot matched, check if the caller tried to message a Special thread from another project
-      const otherProjectSpecial = store
-        .allSpecialThreads()
-        .find((s) => s.name.toLowerCase() === needle && s.botId !== senderBot?.id);
-      if (otherProjectSpecial) {
+      // If no bot matched, check if the caller tried to message a thread bot from another project
+      const otherProjectThreadBot = store
+        .listThreadBots({ includeArchived: false, includeDream: false })
+        .find(
+          (b) =>
+            (b.name.toLowerCase() === needle || b.role.toLowerCase() === needle) &&
+            projectBotScopeId(b, store) !== senderScope,
+        );
+      if (otherProjectThreadBot) {
         return errorResult(
-          `Special thread "${otherProjectSpecial.name}" belongs to another project and cannot be messaged across projects.`,
+          `Thread bot "${otherProjectThreadBot.name}" belongs to another project and cannot be messaged across projects.`,
         );
       }
       return errorResult(

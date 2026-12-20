@@ -52,7 +52,12 @@ export async function runLifecycleSweep(
     return summary;
   }
 
-  const specialIds = new Set(store.allSpecialThreads().map((s) => s.threadId));
+  const protectedThreadIds = new Set(
+    store
+      .listThreadBots({ includeArchived: true, includeDream: true })
+      .map((b) => b.threadId)
+      .filter((id): id is string => Boolean(id)),
+  );
   const settledMap = new Map(
     store.allSettledThreads().map((s) => [s.threadId, s.settledAt]),
   );
@@ -138,7 +143,7 @@ export async function runLifecycleSweep(
               isBusy(t) ||
               Boolean(t.pinned) ||
               Boolean(t.unread) ||
-              specialIds.has(t.id),
+              protectedThreadIds.has(t.id),
           )
         ) {
           continue;
@@ -182,7 +187,7 @@ export async function runLifecycleSweep(
 
     for (const thread of archivedThreads) {
       if (thread.deletedAt != null || thread.archivedAt == null) continue;
-      if (thread.pinned || specialIds.has(thread.id)) continue;
+      if (thread.pinned || protectedThreadIds.has(thread.id)) continue;
       const archivedAt = thread.archivedAt ?? thread.updatedAt;
       if (archivedAt > deleteCutoff) continue;
       try {

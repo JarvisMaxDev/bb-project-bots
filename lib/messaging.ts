@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { BotKind } from "./bot-file";
 import type { BotRecord, BotStore, ProjectSummary } from "./bot-store";
 
 export const START_MARKER = /^\[bb-project-bot-start:([a-f0-9-]{36})\]/;
 
 export type ListedBot = {
   id: string;
-  kind: "project" | "unaffiliated";
+  kind: BotKind;
   name: string;
   role: string;
+  parentId: string | null;
+  threadId: string | null;
   projectId: string | null;
   projectPath: string | null;
   materialized: boolean;
@@ -40,9 +43,10 @@ export type InspectedBotThread = {
 
 export type InspectedBot = {
   id: string;
-  kind: "project" | "unaffiliated";
+  kind: BotKind;
   name: string;
   role: string;
+  parentId: string | null;
   projectId: string | null;
   projectPath: string | null;
   status: "working" | "waiting" | "idle";
@@ -52,7 +56,8 @@ export type InspectedBot = {
 
 export type ResolvedBotTarget =
   | { kind: "project"; bot: BotRecord; project: ProjectSummary }
-  | { kind: "unaffiliated"; bot: BotRecord };
+  | { kind: "coordinator"; bot: BotRecord }
+  | { kind: "thread"; bot: BotRecord; parentProject?: ProjectSummary };
 
 const printable = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 
@@ -68,7 +73,20 @@ export async function getPersonalProjectId(bb: BbPluginApi): Promise<string> {
   return personal.id;
 }
 
-export async function resolveUnaffiliatedOwner(
+/**
+ * Returns the owning project bot ID if `bot` is a project bot or a thread bot
+ * whose parent is a project bot. Returns null for coordinators and root Dream bots.
+ */
+export function projectBotScopeId(bot: BotRecord, store: BotStore): string | null {
+  if (bot.kind === "project") return bot.id;
+  if (bot.kind === "thread" && bot.parentId) {
+    if (store.readCoordinatorBot(bot.parentId)) return null;
+    return bot.parentId;
+  }
+  return null;
+}
+
+export async function resolveBoundBotOwner(
   bb: BbPluginApi,
   store: BotStore,
   threadId: string,
@@ -78,6 +96,11 @@ export async function resolveUnaffiliatedOwner(
   let current: string | null = threadId;
   let botId: string | null = null;
   while (current && !chain.includes(current)) {
+    const directThreadBot = store.findThreadBotByThreadId(current, false);
+    if (directThreadBot) {
+      botId = directThreadBot.id;
+      break;
+    }
     const explicit = store.threadBinding(current);
     if (explicit) {
       botId = explicit;
@@ -88,8 +111,12 @@ export async function resolveUnaffiliatedOwner(
       .catch(() => null);
     if (!thread) break;
     chain.push(current);
-    const parent = thread.parentThreadId ? store.threadBinding(thread.parentThreadId) : null;
-    const source = thread.sourceThreadId ? store.threadBinding(thread.sourceThreadId) : null;
+    const parent = thread.parentThreadId
+      ? store.findThreadBotByThreadId(thread.parentThreadId, false)?.id ?? store.threadBinding(thread.parentThreadId)
+      : null;
+    const source = thread.sourceThreadId
+      ? store.findThreadBotByThreadId(thread.sourceThreadId, false)?.id ?? store.threadBinding(thread.sourceThreadId)
+      : null;
     botId = parent || source || null;
     if (botId) break;
     current = thread.parentThreadId ?? thread.sourceThreadId ?? null;
@@ -106,10 +133,19 @@ export async function resolveThreadBot(
   threadId: string,
   ensureProjectMaterialized = false,
 ): Promise<ResolvedBotTarget | null> {
-  const unaffiliatedId = await resolveUnaffiliatedOwner(bb, store, threadId, true);
-  if (unaffiliatedId) {
-    const bot = store.readUnaffiliatedBot(unaffiliatedId);
-    if (bot) return { kind: "unaffiliated", bot };
+  const boundId = await resolveBoundBotOwner(bb, store, threadId, true);
+  if (boundId) {
+    const threadBot = store.readThreadBot(boundId);
+    if (threadBot && !threadBot.archived) {
+      let parentProject: ProjectSummary | undefined;
+      if (threadBot.parentId && !store.readCoordinatorBot(threadBot.parentId)) {
+        const projects = await listStandardProjects(bb);
+        parentProject = projects.find((p) => store.readProjectBot(p).id === threadBot.parentId);
+      }
+      return { kind: "thread", bot: threadBot, parentProject };
+    }
+    const coordinator = store.readCoordinatorBot(boundId);
+    if (coordinator) return { kind: "coordinator", bot: coordinator };
   }
 
   const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
@@ -147,11 +183,20 @@ export async function listAllBots(bb: BbPluginApi, store: BotStore): Promise<Lis
   }
 
   const visibleThreads = threads.filter((t) => t.archivedAt === null && t.deletedAt === null && t.visibility !== "hidden");
-  const unaffiliated = store.listUnaffiliatedBots();
+  const coordinators = store.listCoordinatorBots();
   const projectBots = projects.map((project) => ({ project, bot: store.readProjectBot(project) }));
+  const threadBots = store.listThreadBots({ includeArchived: false, includeDream: false });
+  const threadBotByThreadId = new Map(threadBots.filter((b) => b.threadId).map((b) => [b.threadId!, b]));
 
   const threadsByBot = new Map<string, typeof visibleThreads>();
   for (const thread of visibleThreads) {
+    const directThreadBot = threadBotByThreadId.get(thread.id);
+    if (directThreadBot) {
+      const list = threadsByBot.get(directThreadBot.id) ?? [];
+      list.push(thread);
+      threadsByBot.set(directThreadBot.id, list);
+      continue;
+    }
     const bound = store.threadBinding(thread.id);
     if (bound) {
       const list = threadsByBot.get(bound) ?? [];
@@ -171,9 +216,11 @@ export async function listAllBots(bb: BbPluginApi, store: BotStore): Promise<Lis
     const botThreads = (threadsByBot.get(bot.id) ?? []).sort((a, b) => b.updatedAt - a.updatedAt);
     const remembered = store.lastViewedThreadId(bot.id);
     const defaultThreadId =
-      (remembered && botThreads.some((t) => t.id === remembered) ? remembered : null) ??
-      botThreads[0]?.id ??
-      null;
+      bot.kind === "thread"
+        ? bot.threadId ?? null
+        : (remembered && botThreads.some((t) => t.id === remembered) ? remembered : null) ??
+          botThreads[0]?.id ??
+          null;
     const status: ListedBot["status"] = botThreads.some((t) => t.status === "active" || t.status === "starting")
       ? "working"
       : "idle";
@@ -183,6 +230,8 @@ export async function listAllBots(bb: BbPluginApi, store: BotStore): Promise<Lis
       kind: bot.kind,
       name: bot.name,
       role: bot.role,
+      parentId: bot.parentId ?? null,
+      threadId: bot.threadId ?? null,
       projectId: bot.projectId ?? null,
       projectPath: bot.projectPath ?? null,
       materialized: bot.materialized,
@@ -192,7 +241,11 @@ export async function listAllBots(bb: BbPluginApi, store: BotStore): Promise<Lis
     };
   };
 
-  return [...unaffiliated.map(summarize), ...projectBots.map((entry) => summarize(entry.bot))];
+  return [
+    ...coordinators.map(summarize),
+    ...projectBots.map((entry) => summarize(entry.bot)),
+    ...threadBots.map(summarize),
+  ];
 }
 
 export async function inspectBot(
@@ -211,7 +264,10 @@ export async function inspectBot(
   const matching = threads
     .filter((t) => {
       if (t.archivedAt !== null || t.deletedAt !== null || t.visibility === "hidden") return false;
-      if (target.kind === "unaffiliated") return store.threadBinding(t.id) === target.bot.id;
+      if (target.kind === "thread") {
+        return t.id === target.bot.threadId || store.threadBinding(t.id) === target.bot.id;
+      }
+      if (target.kind === "coordinator") return store.threadBinding(t.id) === target.bot.id;
       return t.projectId === target.project.id && !store.threadBinding(t.id);
     })
     .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -259,6 +315,7 @@ export async function inspectBot(
     kind: target.bot.kind,
     name: target.bot.name,
     role: target.bot.role,
+    parentId: target.bot.parentId ?? null,
     projectId: target.bot.projectId ?? null,
     projectPath: target.bot.projectPath ?? null,
     status,
@@ -273,21 +330,30 @@ export async function findBotTarget(
   selector: string,
 ): Promise<ResolvedBotTarget> {
   const needle = selector.trim();
-  const unaffiliated = store.listUnaffiliatedBots();
+  const coordinators = store.listCoordinatorBots();
   const projects = await listStandardProjects(bb);
   const projectEntries = projects.map((project) => ({ project, bot: store.readProjectBot(project) }));
+  const threadBots = store.listThreadBots({ includeArchived: false, includeDream: false });
 
   // 1. Exact ID or projectId match
-  const unaffById = unaffiliated.find((b) => b.id === needle);
-  if (unaffById) return { kind: "unaffiliated", bot: unaffById };
+  const coordById = coordinators.find((b) => b.id === needle);
+  if (coordById) return { kind: "coordinator", bot: coordById };
 
   const projById = projectEntries.find((e) => e.bot.id === needle || e.project.id === needle);
   if (projById) return { kind: "project", bot: projById.bot, project: projById.project };
 
-  // 2. Exact name match (case-insensitive)
+  const threadById = threadBots.find((b) => b.id === needle);
+  if (threadById) {
+    const parentProject = projectEntries.find((e) => e.bot.id === threadById.parentId)?.project;
+    return { kind: "thread", bot: threadById, parentProject };
+  }
+
+  // 2. Exact name match (case-insensitive) across coordinators & project bots
   const lower = needle.toLowerCase();
   const matches: ResolvedBotTarget[] = [
-    ...unaffiliated.filter((b) => b.name.toLowerCase() === lower).map((bot): ResolvedBotTarget => ({ kind: "unaffiliated", bot })),
+    ...coordinators
+      .filter((b) => b.name.toLowerCase() === lower)
+      .map((bot): ResolvedBotTarget => ({ kind: "coordinator", bot })),
     ...projectEntries
       .filter((e) => e.bot.name.toLowerCase() === lower || e.project.name.toLowerCase() === lower)
       .map((e): ResolvedBotTarget => ({ kind: "project", bot: e.bot, project: e.project })),
@@ -296,7 +362,7 @@ export async function findBotTarget(
   if (matches.length > 1) {
     throw new Error(`Multiple bots match "${selector}". Use an exact bot ID from list_bots.`);
   }
-  throw new Error(`Bot "${selector}" not found. Use list_bots to see available project bots and unaffiliated bots.`);
+  throw new Error(`Bot "${selector}" not found. Use list_bots to see available bots.`);
 }
 
 export function frameBotMessage(
@@ -350,11 +416,71 @@ export async function sendBotMessage(
   if (body.length > 16000) throw new Error("Message is too long (max 16,000 characters).");
 
   const resolvedTarget = await findBotTarget(bb, store, params.target);
-  const senderBot = params.senderThreadId
-    ? (await resolveThreadBot(bb, store, params.senderThreadId, false))?.bot ?? null
+  if (resolvedTarget.bot.systemRole === "dream") {
+    throw new Error("Dream bots cannot be messaged directly.");
+  }
+
+  const senderResolved = params.senderThreadId
+    ? await resolveThreadBot(bb, store, params.senderThreadId, false)
     : null;
+  const senderBot = senderResolved?.bot ?? null;
+
+  // Enforce project scoping for thread bots
+  if (resolvedTarget.kind === "thread") {
+    const targetScope = projectBotScopeId(resolvedTarget.bot, store);
+    const senderScope = senderBot ? projectBotScopeId(senderBot, store) : null;
+    if (targetScope && senderBot && senderScope !== targetScope) {
+      throw new Error(
+        `Thread bot "${resolvedTarget.bot.name}" (${resolvedTarget.bot.id}) belongs to another project and cannot be messaged across projects.`,
+      );
+    }
+  }
+
+  // Enforce coordinator child scoping when a coordinator has adopted child project bots
+  if (senderBot && senderBot.kind === "coordinator" && resolvedTarget.kind === "project") {
+    const projects = await listStandardProjects(bb);
+    const adoptedChildren = projects
+      .map((p) => store.readProjectBot(p))
+      .filter((b) => b.parentId === senderBot.id);
+    if (adoptedChildren.length > 0 && resolvedTarget.bot.parentId !== senderBot.id) {
+      throw new Error(
+        `Coordinator "${senderBot.name}" can only message its own child project bots (or other coordinators). Adopt "${resolvedTarget.bot.name}" under "${senderBot.name}" first.`,
+      );
+    }
+  }
+
   const sender = params.senderThreadId ? { threadId: params.senderThreadId, bot: senderBot } : null;
   const framed = frameBotMessage(sender, body);
+
+  // Thread bot: deliver directly to its single owned thread
+  if (resolvedTarget.kind === "thread") {
+    const targetThreadId = resolvedTarget.bot.threadId;
+    if (!targetThreadId) {
+      throw new Error(`Thread bot "${resolvedTarget.bot.name}" has no backing thread.`);
+    }
+    if (targetThreadId === params.senderThreadId) {
+      throw new Error("Cannot send a message to your own thread.");
+    }
+    const existing = await bb.sdk.threads.get({ threadId: targetThreadId }).catch(() => null);
+    if (!existing || existing.archivedAt !== null || existing.deletedAt !== null) {
+      store.setThreadBotArchivedByThreadId(targetThreadId, true);
+      publish();
+      throw new Error(`Thread bot "${resolvedTarget.bot.name}" (${targetThreadId}) is archived or deleted.`);
+    }
+    await bb.sdk.threads.send({
+      threadId: targetThreadId,
+      input: [{ type: "text", text: framed, mentions: [] }],
+      mode: "queue-if-active",
+      senderThreadId: params.senderThreadId,
+    });
+    publish();
+    return {
+      botId: resolvedTarget.bot.id,
+      botName: resolvedTarget.bot.name,
+      threadId: targetThreadId,
+      spawned: false,
+    };
+  }
 
   // Materialize project bot if needed before messaging it
   const targetBot =
@@ -411,7 +537,7 @@ export async function sendBotMessage(
 
   const personalProjectId = await getPersonalProjectId(bb);
   const token = randomUUID();
-  store.stageStart(token, { botId: targetBot.id, kind: "unaffiliated", projectId: personalProjectId });
+  store.stageStart(token, { botId: targetBot.id, kind: "coordinator", projectId: personalProjectId });
   const spawned = await bb.sdk.threads.spawn({
     projectId: personalProjectId,
     environment: { type: "host", workspace: { type: "personal" } },
@@ -419,7 +545,7 @@ export async function sendBotMessage(
       { type: "text", text: framed, mentions: [] },
       {
         type: "text",
-        text: `[bb-project-bot-start:${token}]\nThis conversation belongs to unaffiliated bot ${targetBot.name} (${targetBot.id}).`,
+        text: `[bb-project-bot-start:${token}]\nThis conversation belongs to coordinator bot ${targetBot.name} (${targetBot.id}).`,
         mentions: [],
         visibility: "agent-only",
       },

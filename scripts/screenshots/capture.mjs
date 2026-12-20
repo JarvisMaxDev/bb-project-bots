@@ -55,6 +55,7 @@ const scenes = [
   { name: "inline", selector: "#shot", prepare: (p) => p.locator("[data-question=\"0\"] button").first().click() },
   { name: "inbox", selector: "#shot" },
   { name: "special", selector: '[role="dialog"]' },
+  { name: "automated-threads", selector: '[role="dialog"]' },
 ];
 for (const { name, selector, prepare } of scenes) {
   await page.goto(`http://localhost:5199/?scene=${name}`);

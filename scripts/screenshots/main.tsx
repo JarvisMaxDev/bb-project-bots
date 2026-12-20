@@ -5,17 +5,19 @@ import { marked } from "marked";
 import { icons } from "lucide-react";
 import { installTestPluginRuntime, loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { rpcContract } from "../../contract";
-import { SpecialThreadDialog } from "../../components/special-thread-dialog";
+import { AutomatedThreadsDialog } from "../../components/automated-threads-dialog";
+import { BotEditorDialog } from "../../components/bot-editor-dialog";
+import { BUILT_IN_AUTOMATED_THREADS } from "../../lib/automated-threads";
 import {
   NOW,
+  coordinators,
   inboxMessages,
   projectBots,
   projects,
   proseMessage,
   resolvedToday,
-  specialThreads,
+  threadBots,
   threads,
-  unaffiliatedBots,
 } from "./fixtures";
 
 const scene = new URLSearchParams(location.search).get("scene") ?? "sidebar";
@@ -62,13 +64,17 @@ const settings = {
 const allMessages = [...inboxMessages, ...resolvedToday, proseMessage];
 const rpc: Record<string, (input: any) => unknown> = {
   sidebar_state: () => ({
+    coordinators,
     projectBots,
-    unaffiliatedBots,
+    threadBots,
     hosts: [{ id: "host_studio", name: "studio", connected: true }],
     personalProjectId: "prj_personal",
     threadBindings: [
+      { threadId: "thr_cos_dream", botId: "dreambot_chief" },
       { threadId: "thr_cos_week", botId: "bot_chief" },
       { threadId: "thr_cos_sync", botId: "bot_chief" },
+      { threadId: "thr_store_reviewer", botId: "thrbot_reviewer" },
+      { threadId: "thr_store_lander", botId: "thrbot_lander" },
     ],
     lastViewed: [],
     lastUsedAt: [],
@@ -76,11 +82,10 @@ const rpc: Record<string, (input: any) => unknown> = {
     settledBotIds: [],
     settledThreads: [],
     threadOrder: [{ botId: "projbot_store1", threadIds: ["thr_store_reviewer", "thr_store_lander"] }],
-    specialThreads,
     settings,
-    dreamConfig: { enabled: true, providerId: "claude-code", model: "sonnet", intervalMinutes: 60 },
-    dreamThreadId: null,
+    dreamConfig: { enabled: false, providerId: "claude-code", model: "sonnet", intervalMinutes: 60 },
     dreamStates: [],
+    automatedSummary: [],
     rootDir: "/demo/.bb/project-bots",
   }),
   conversation_viewed: () => ({ botId: "projbot_store1", materializedNow: false }),
@@ -151,9 +156,156 @@ if (scene === "sidebar") {
         frame(
           720,
           h("div", { className: "h-[760px]" },
-            h(SpecialThreadDialog, {
-              target: { mode: "promote", threadId: "thr_store_reviewer", botId: "projbot_store1", botName: "acme-storefront", existing: specialThreads[0] },
-              onClose() {}, async onCreate() {}, async onSave() {}, async onRemove() {},
+            h(BotEditorDialog, {
+              target: { mode: "edit", bot: threadBots[1]! },
+              coordinators,
+              onClose() {},
+              async onCreateCoordinator() {},
+              async onCreateThreadBot() {},
+              async onUpdateBot() {},
+              async onDeleteBot() {},
+            })),
+        ),
+    },
+    {},
+    common,
+  );
+} else if (scene === "automated-threads") {
+  const sampleItems = BUILT_IN_AUTOMATED_THREADS.map((def) => {
+    if (def.id === "dream") {
+      return {
+        definition: { ...def, enabled: true, autoCreate: false, heartbeat: true, providerId: "claude-code", model: "claude-sonnet-4-5" },
+        runtime: {
+          threadId: "thr_cos_dream",
+          lastSuccessAt: NOW - 20 * 3600_000,
+          lastAttemptAt: NOW - 20 * 3600_000,
+          lastWindowKey: "nightly:2026-12-19@02:00",
+          lastSummary: "Processed 2 conversations (5 user turns).",
+          lastError: null,
+          consecutiveFailures: 0,
+          backoffUntil: null,
+          inFlight: null,
+        },
+        evaluation: {
+          definitionId: "dream",
+          state: "skipped" as const,
+          nextRunAt: NOW + 10 * 3600_000,
+          skipReason: "Needs 3 new meaningful user turns since last success (currently 2).",
+          autoCreateDue: false,
+          heartbeatDue: false,
+          meaningfulUserTurns: 2,
+          requiredUserTurns: 3,
+          windowKey: "nightly:2026-12-20@02:00",
+        },
+      };
+    }
+    return {
+      definition: def,
+      runtime: {
+        threadId: def.id === "reviewer" ? "thr_store_reviewer" : null,
+        lastSuccessAt: null,
+        lastAttemptAt: null,
+        lastWindowKey: null,
+        lastSummary: null,
+        lastError: null,
+        consecutiveFailures: 0,
+        backoffUntil: null,
+        inFlight: null,
+      },
+      evaluation: {
+        definitionId: def.id,
+        state: "disabled" as const,
+        nextRunAt: null,
+        skipReason: "Disabled",
+        autoCreateDue: false,
+        heartbeatDue: false,
+        meaningfulUserTurns: 0,
+        requiredUserTurns: 3,
+        windowKey: null,
+      },
+    };
+  });
+  sampleItems.push({
+    definition: {
+      id: "custom_deps",
+      isCustom: true,
+      name: "Weekly Deps Audit",
+      role: "Dependency Auditor",
+      icon: "wrench",
+      color: "#06b6d4",
+      enabled: true,
+      autoCreate: true,
+      heartbeat: true,
+      hidden: true,
+      providerId: "claude-code",
+      model: "claude-sonnet-4-5",
+      schedule: { mode: "cron", localTime: "02:00", intervalMinutes: 1440, cron: "0 3 * * 1" },
+      activity: { minMeaningfulUserTurns: 3, excludeAutomation: true },
+      soul: "Check outdated dependencies and advisories.",
+      export: "",
+      heartbeatPrompt: "Run npm outdated and summarize security advisories.",
+    },
+    runtime: {
+      threadId: null,
+      lastSuccessAt: null,
+      lastAttemptAt: null,
+      lastWindowKey: null,
+      lastSummary: null,
+      lastError: null,
+      consecutiveFailures: 0,
+      backoffUntil: null,
+      inFlight: null,
+    },
+    evaluation: {
+      definitionId: "custom_deps",
+      state: "scheduled" as const,
+      nextRunAt: NOW + 48 * 3600_000,
+      skipReason: "Waiting for next cron match (0 3 * * 1).",
+      autoCreateDue: true,
+      heartbeatDue: false,
+      meaningfulUserTurns: 4,
+      requiredUserTurns: 3,
+      windowKey: null,
+    },
+  });
+  renderSlot(
+    {
+      component: () =>
+        frame(
+          860,
+          h("div", { className: "h-[820px]" },
+            h(AutomatedThreadsDialog, {
+              projects: [
+                { projectId: "prj_store", name: "storefront" },
+                { projectId: "prj_api", name: "payments-api" },
+              ],
+              initialProjectId: "prj_store",
+              loadProjectView: async () => ({
+                projectId: "prj_store",
+                projectName: "storefront",
+                botId: "projbot_store1",
+                timezone: "America/Toronto",
+                defaults: { providerId: "claude-code", model: "claude-sonnet-4-5" },
+                items: sampleItems,
+              }),
+              loadProviders: async () => [
+                {
+                  id: "claude-code",
+                  name: "Claude Code",
+                  models: [
+                    { id: "claude-sonnet-4-5", displayName: "Claude Sonnet 4.5", isDefault: true },
+                    { id: "claude-opus-4-5", displayName: "Claude Opus 4.5", isDefault: false },
+                  ],
+                },
+              ],
+              onSaveDefinition: async (_pid, def) => {
+                const found = sampleItems.find((i) => i.definition.id === def.id) ?? sampleItems[0]!;
+                return { ...found, definition: def };
+              },
+              onDeleteDefinition: async () => {},
+              onRunNow: async () => ({ status: "completed", threadId: "thr_cos_dream", summary: "Ran check-in." }),
+              onOpenThread: () => {},
+              onClose: () => {},
             })),
         ),
     },

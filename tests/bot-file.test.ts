@@ -21,14 +21,20 @@ describe("bot-file frontmatter and memory operations", () => {
     expect(deterministicAvatar("/home/tobi/src/alpha")).toEqual(deterministicAvatar("/home/tobi/src/alpha"));
   });
 
-  it("round-trips frontmatter and markdown memory cleanly", () => {
+  it("round-trips frontmatter and markdown memory cleanly (including Bots v2 fields)", () => {
     const fm: BotFrontmatter = {
-      id: "projbot_a1b2c3",
-      kind: "project",
+      id: "thrbot_a1b2c3",
+      kind: "thread",
+      parentId: "projbot_111111",
+      threadId: "thr_abc123",
       projectId: "proj_1",
       projectPath: "/home/tobi/src/alpha",
-      name: "Alpha: Main",
-      role: "Project Bot",
+      name: "Lander",
+      role: "Lander",
+      childThreads: false,
+      dream: "on",
+      export: "All merges to main go through Lander.\nInclude branch + summary.",
+      icon: "rocket",
       color: "#6d5efc",
       shape: "blob",
       expression: "curious",
@@ -41,6 +47,24 @@ describe("bot-file frontmatter and memory operations", () => {
     const parsed = parseBotMarkdown(serialized);
     expect(parsed.frontmatter).toEqual(fm);
     expect(parsed.body).toBe("## Facts\n- Uses Vitest\n");
+  });
+
+  it("normalizes legacy kind: unaffiliated to coordinator on read", () => {
+    const legacy = [
+      "---",
+      "id: bot_legacy1",
+      "kind: unaffiliated",
+      "name: Chief of Staff",
+      "role: Coordinator",
+      "---",
+      "",
+      "## Facts",
+      "- Legacy entry",
+      "",
+    ].join("\n");
+    const parsed = parseBotMarkdown(legacy);
+    expect(parsed.frontmatter.kind).toBe("coordinator");
+    expect(parsed.frontmatter.name).toBe("Chief of Staff");
   });
 
   it("supports fact, lesson, preference, add, append, forget, replace, read", () => {

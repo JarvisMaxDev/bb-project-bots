@@ -13,11 +13,35 @@ export const avatarSchema = z.object({
 }).strict();
 export type BotAvatar = z.infer<typeof avatarSchema>;
 
+export const SPECIAL_THREAD_ICON_IDS = [
+  "rocket",
+  "merge",
+  "shield",
+  "sparkles",
+  "flame",
+  "compass",
+  "wrench",
+  "crown",
+] as const;
+export type SpecialThreadIconId = (typeof SPECIAL_THREAD_ICON_IDS)[number];
+export type ThreadBotIconId = SpecialThreadIconId;
+
+export const botKindSchema = z.enum(["coordinator", "project", "thread"]);
+export type BotKindDto = z.infer<typeof botKindSchema>;
+
 export const botRecordSchema = z.object({
   id,
-  kind: z.enum(["project", "unaffiliated"]),
+  kind: botKindSchema,
   name: z.string().min(1).max(120),
   role: z.string().max(120),
+  parentId: id.optional(),
+  threadId: id.optional(),
+  childThreads: z.boolean().optional(),
+  dream: z.enum(["on", "off"]).optional(),
+  export: z.string().max(4000).optional(),
+  systemRole: z.enum(["dream"]).optional(),
+  archived: z.boolean().optional(),
+  icon: z.enum(SPECIAL_THREAD_ICON_IDS).optional(),
   avatar: avatarSchema,
   soul: z.string().max(8192),
   memory: z.string().max(16384),
@@ -51,7 +75,7 @@ export const memoryToolSchema = z.object({
 }).strict();
 
 export const listBotsToolSchema = z.object({
-  kind: z.enum(["all", "project", "unaffiliated"]).nullish()
+  kind: z.enum(["all", "coordinator", "project", "thread", "unaffiliated"]).nullish()
     .describe("Filter by bot kind. Defaults to 'all'."),
 }).strict();
 
@@ -77,6 +101,111 @@ export const dreamStateSummarySchema = z.object({
   lastDreamError: z.string().nullable(),
 }).strict();
 export type DreamStateSummaryDto = z.infer<typeof dreamStateSummarySchema>;
+
+export const automatedScheduleModeSchema = z.enum(["nightly", "interval", "cron"]);
+
+export const automatedThreadScheduleSchema = z.object({
+  mode: automatedScheduleModeSchema,
+  localTime: z.string().regex(/^\d{1,2}:\d{2}$/),
+  timezone: z.string().max(80).optional(),
+  intervalMinutes: z.number().int().min(5).max(10080),
+  cron: z.string().min(1).max(120),
+}).strict();
+export type AutomatedThreadScheduleDto = z.infer<typeof automatedThreadScheduleSchema>;
+
+export const automatedThreadActivitySchema = z.object({
+  minMeaningfulUserTurns: z.number().int().min(0).max(500),
+  excludeAutomation: z.boolean(),
+}).strict();
+export type AutomatedThreadActivityDto = z.infer<typeof automatedThreadActivitySchema>;
+
+export const builtInAutomatedThreadIdSchema = z.enum([
+  "dream",
+  "reviewer",
+  "design-reviewer",
+  "lander",
+  "deployer",
+  "critic",
+]);
+
+export const automatedThreadDefinitionSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  builtInId: builtInAutomatedThreadIdSchema.optional(),
+  isCustom: z.boolean(),
+  name: z.string().trim().min(1).max(120),
+  role: z.string().trim().max(120),
+  icon: z.enum(SPECIAL_THREAD_ICON_IDS),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  enabled: z.boolean(),
+  autoCreate: z.boolean(),
+  heartbeat: z.boolean(),
+  hidden: z.boolean(),
+  providerId: z.string().max(120),
+  model: z.string().max(160),
+  schedule: automatedThreadScheduleSchema,
+  activity: automatedThreadActivitySchema,
+  soul: z.string().max(8192),
+  export: z.string().max(4000).optional(),
+  heartbeatPrompt: z.string().max(8192),
+}).strict();
+export type AutomatedThreadDefinitionDto = z.infer<typeof automatedThreadDefinitionSchema>;
+
+export const automatedThreadRuntimeSummarySchema = z.object({
+  threadId: id.nullable(),
+  lastSuccessAt: z.number().nullable(),
+  lastAttemptAt: z.number().nullable(),
+  lastWindowKey: z.string().nullable(),
+  lastSummary: z.string().nullable(),
+  lastError: z.string().nullable(),
+  consecutiveFailures: z.number().int().nonnegative(),
+  backoffUntil: z.number().nullable(),
+  inFlight: z.object({
+    runId: id,
+    startedAt: z.number(),
+    leaseExpiresAt: z.number(),
+  }).strict().nullable(),
+}).strict();
+export type AutomatedThreadRuntimeSummaryDto = z.infer<typeof automatedThreadRuntimeSummarySchema>;
+
+export const automatedThreadEvaluationSchema = z.object({
+  definitionId: id,
+  state: z.enum(["disabled", "running", "error_backoff", "ready", "scheduled", "skipped"]),
+  nextRunAt: z.number().nullable(),
+  skipReason: z.string().nullable(),
+  autoCreateDue: z.boolean(),
+  heartbeatDue: z.boolean(),
+  meaningfulUserTurns: z.number().int().nonnegative(),
+  requiredUserTurns: z.number().int().nonnegative(),
+  windowKey: z.string().nullable(),
+}).strict();
+export type AutomatedThreadEvaluationDto = z.infer<typeof automatedThreadEvaluationSchema>;
+
+export const automatedThreadItemViewSchema = z.object({
+  definition: automatedThreadDefinitionSchema,
+  runtime: automatedThreadRuntimeSummarySchema,
+  evaluation: automatedThreadEvaluationSchema,
+}).strict();
+export type AutomatedThreadItemViewDto = z.infer<typeof automatedThreadItemViewSchema>;
+
+export const automatedThreadsProjectViewSchema = z.object({
+  projectId: id,
+  projectName: z.string(),
+  botId: id,
+  timezone: z.string(),
+  defaults: z.object({
+    providerId: z.string(),
+    model: z.string(),
+  }).strict(),
+  items: z.array(automatedThreadItemViewSchema),
+}).strict();
+export type AutomatedThreadsProjectViewDto = z.infer<typeof automatedThreadsProjectViewSchema>;
+
+export const automatedProjectSummarySchema = z.object({
+  projectId: id,
+  enabledCount: z.number().int().nonnegative(),
+  dreamEnabled: z.boolean(),
+}).strict();
+export type AutomatedProjectSummaryDto = z.infer<typeof automatedProjectSummarySchema>;
 
 export const providerModelsSchema = z.object({
   id: z.string(),
@@ -105,18 +234,6 @@ export const pluginSettingsSchema = z.object({
   autoDeleteProjectsAfterDays: z.number().int().min(1).max(365),
 }).strict();
 export type PluginSettingsDto = z.infer<typeof pluginSettingsSchema>;
-
-export const SPECIAL_THREAD_ICON_IDS = [
-  "rocket",
-  "merge",
-  "shield",
-  "sparkles",
-  "flame",
-  "compass",
-  "wrench",
-  "crown",
-] as const;
-export type SpecialThreadIconId = (typeof SPECIAL_THREAD_ICON_IDS)[number];
 
 export const specialThreadSchema = z.object({
   threadId: id,
@@ -261,8 +378,9 @@ export const rpcContract = defineRpcContract({
   sidebar_state: {
     input: z.null(),
     output: z.object({
+      coordinators: z.array(botRecordSchema),
       projectBots: z.array(botRecordSchema),
-      unaffiliatedBots: z.array(botRecordSchema),
+      threadBots: z.array(botRecordSchema),
       hosts: z.array(hostSchema),
       personalProjectId: id,
       threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()),
@@ -272,11 +390,10 @@ export const rpcContract = defineRpcContract({
       settledBotIds: z.array(id),
       settledThreads: z.array(z.object({ threadId: id, settledAt: z.number() }).strict()),
       threadOrder: z.array(z.object({ botId: id, threadIds: z.array(id) }).strict()),
-      specialThreads: z.array(specialThreadSchema),
       settings: pluginSettingsSchema,
       dreamConfig: dreamConfigSchema,
-      dreamThreadId: id.nullable(),
       dreamStates: z.array(dreamStateSummarySchema),
+      automatedSummary: z.array(automatedProjectSummarySchema),
       rootDir: z.string(),
     }).strict(),
   },
@@ -296,34 +413,65 @@ export const rpcContract = defineRpcContract({
     input: z.object({ botId: id, threadIds: z.array(id) }).strict(),
     output: z.object({ botId: id, threadIds: z.array(id) }).strict(),
   },
-  special_thread_set: {
+  bot_set_parent: {
     input: z.object({
-      threadId: id,
       botId: id,
-      name: z.string().trim().min(1).max(80),
-      icon: z.enum(SPECIAL_THREAD_ICON_IDS),
-      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-      instruction: z.string().trim().min(1).max(4000),
-      rolePrompt: z.string().trim().max(4000).optional(),
+      parentId: id.nullable(),
     }).strict(),
-    output: specialThreadSchema,
+    output: botRecordSchema,
   },
-  special_thread_create: {
+  bot_create_coordinator: {
     input: z.object({
-      botId: id,
-      name: z.string().trim().min(1).max(80),
-      icon: z.enum(SPECIAL_THREAD_ICON_IDS),
-      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-      instruction: z.string().trim().min(1).max(4000),
-      rolePrompt: z.string().trim().max(4000).optional(),
+      name: z.string().trim().min(1).max(120),
+      role: z.string().trim().max(120),
+      avatar: avatarSchema,
+      soul: z.string().max(8192).optional(),
+      memory: z.string().max(12000).optional(),
+      childThreads: z.boolean().optional(),
+      dream: z.enum(["on", "off"]).optional(),
+      export: z.string().max(4000).optional(),
+    }).strict(),
+    output: botRecordSchema,
+  },
+  bot_create_thread: {
+    input: z.object({
+      parentId: id,
+      threadId: id.optional(),
+      name: z.string().trim().min(1).max(120),
+      role: z.string().trim().max(120).optional(),
+      icon: z.enum(SPECIAL_THREAD_ICON_IDS).optional(),
+      avatar: avatarSchema.optional(),
+      soul: z.string().max(8192).optional(),
+      memory: z.string().max(12000).optional(),
+      childThreads: z.boolean().optional(),
+      dream: z.enum(["on", "off"]).optional(),
+      export: z.string().max(4000).optional(),
     }).strict(),
     output: z.object({
+      bot: botRecordSchema,
       threadId: id,
-      special: specialThreadSchema,
     }).strict(),
   },
-  special_thread_remove: {
-    input: z.object({ threadId: id }).strict(),
+  bot_update: {
+    input: z.object({
+      kind: botKindSchema,
+      botId: id,
+      projectId: id.optional(),
+      name: z.string().trim().min(1).max(120),
+      role: z.string().trim().max(120),
+      avatar: avatarSchema,
+      soul: z.string().max(8192),
+      memory: z.string().max(12000),
+      parentId: id.nullable().optional(),
+      childThreads: z.boolean().optional(),
+      dream: z.enum(["on", "off"]).optional(),
+      export: z.string().max(4000).nullable().optional(),
+      icon: z.enum(SPECIAL_THREAD_ICON_IDS).nullable().optional(),
+    }).strict(),
+    output: botRecordSchema,
+  },
+  bot_delete: {
+    input: z.object({ botId: id }).strict(),
     output: z.object({ ok: z.literal(true) }).strict(),
   },
   dream_providers: {
@@ -336,7 +484,7 @@ export const rpcContract = defineRpcContract({
   },
   dream_run_now: {
     input: z.object({
-      kind: z.enum(["project", "unaffiliated"]),
+      kind: botKindSchema,
       botId: id,
       projectId: id.optional(),
       force: z.boolean().optional(),
@@ -349,39 +497,45 @@ export const rpcContract = defineRpcContract({
       summary: z.string(),
     }).strict(),
   },
+  automated_threads_get: {
+    input: z.object({
+      projectId: id,
+    }).strict(),
+    output: automatedThreadsProjectViewSchema,
+  },
+  automated_threads_save: {
+    input: z.object({
+      projectId: id,
+      definition: automatedThreadDefinitionSchema,
+    }).strict(),
+    output: automatedThreadItemViewSchema,
+  },
+  automated_threads_delete: {
+    input: z.object({
+      projectId: id,
+      definitionId: id,
+    }).strict(),
+    output: z.object({ ok: z.literal(true) }).strict(),
+  },
+  automated_threads_run_now: {
+    input: z.object({
+      projectId: id,
+      definitionId: id,
+      action: z.enum(["auto_create", "heartbeat"]),
+      force: z.boolean().optional(),
+    }).strict(),
+    output: z.object({
+      status: z.enum(["completed", "skipped", "error"]),
+      threadId: id.nullable(),
+      summary: z.string(),
+    }).strict(),
+  },
   conversation_viewed: {
     input: z.object({ threadId: id }).strict(),
     output: z.object({
       botId: id.nullable(),
       materializedNow: z.boolean(),
     }).strict(),
-  },
-  bot_create_unaffiliated: {
-    input: z.object({
-      name: z.string().trim().min(1).max(120),
-      role: z.string().trim().max(120),
-      avatar: avatarSchema,
-      soul: z.string().max(8192).optional(),
-      memory: z.string().max(12000).optional(),
-    }).strict(),
-    output: botRecordSchema,
-  },
-  bot_update: {
-    input: z.object({
-      kind: z.enum(["project", "unaffiliated"]),
-      botId: id,
-      projectId: id.optional(),
-      name: z.string().trim().min(1).max(120),
-      role: z.string().trim().max(120),
-      avatar: avatarSchema,
-      soul: z.string().max(8192),
-      memory: z.string().max(12000),
-    }).strict(),
-    output: botRecordSchema,
-  },
-  bot_delete_unaffiliated: {
-    input: z.object({ botId: id }).strict(),
-    output: z.object({ ok: z.literal(true) }).strict(),
   },
   deliver_message: {
     input: z.object({
@@ -400,7 +554,7 @@ export const rpcContract = defineRpcContract({
   },
   conversation_create: {
     input: z.object({
-      kind: z.enum(["project", "unaffiliated"]),
+      kind: z.enum(["coordinator", "project"]),
       botId: id,
       request: newThreadRequestSchema,
     }).strict(),

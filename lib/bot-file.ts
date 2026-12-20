@@ -4,17 +4,31 @@ import {
   AVATAR_EXPRESSION_IDS,
   AVATAR_MOTION_IDS,
   AVATAR_SHAPE_IDS,
+  EXPORT_MAX_CHARS,
+  EXPORT_TOTAL_MAX_CHARS,
   type BotAvatar,
 } from "./appearance";
 import { ensureMemoryTag, stripMemoryTag, type MemoryConfidence } from "./memory-decay";
 
-export type BotKind = "project" | "unaffiliated";
+export { EXPORT_MAX_CHARS, EXPORT_TOTAL_MAX_CHARS };
+
+export type BotKind = "coordinator" | "project" | "thread";
+export type BotDreamMode = "on" | "off";
+export type BotSystemRole = "dream";
 
 export type BotFrontmatter = {
   id: string;
   kind: BotKind;
   name: string;
   role: string;
+  parentId?: string;
+  threadId?: string;
+  childThreads?: boolean;
+  dream?: BotDreamMode;
+  export?: string;
+  systemRole?: BotSystemRole;
+  archived?: boolean;
+  icon?: string;
   color: string;
   shape: BotAvatar["shape"];
   expression: BotAvatar["expression"];
@@ -25,6 +39,17 @@ export type BotFrontmatter = {
   createdAt: number;
   updatedAt: number;
 };
+
+export function normalizeBotKind(raw: unknown): BotKind | undefined {
+  if (raw === "coordinator" || raw === "unaffiliated") return "coordinator";
+  if (raw === "project") return "project";
+  if (raw === "thread") return "thread";
+  return undefined;
+}
+
+export function defaultChildThreadsForKind(kind: BotKind): boolean {
+  return kind !== "thread";
+}
 
 export type ParsedBotFile = {
   frontmatter: Partial<BotFrontmatter>;
@@ -56,8 +81,9 @@ export function projectBotIdForPath(projectPath: string): string {
  */
 export function deterministicAvatar(seed: string): BotAvatar {
   const digest = createHash("sha256").update(seed, "utf8").digest();
+  const regularShapes = AVATAR_SHAPE_IDS.filter((s) => s !== "moon");
   const color = AVATAR_COLORS[digest[0]! % AVATAR_COLORS.length]!;
-  const shape = AVATAR_SHAPE_IDS[digest[1]! % AVATAR_SHAPE_IDS.length]!;
+  const shape = regularShapes[digest[1]! % regularShapes.length]!;
   // Prefer friendly default expressions for generated bots
   const friendlyExpressions: BotAvatar["expression"][] = [
     "curious", "happy", "focused", "neutral", "proud", "excited", "surprised",
@@ -71,9 +97,19 @@ export function defaultProjectSoul(projectName: string): string {
   return `You are the dedicated project bot for ${projectName}. Help with development, debugging, architecture, and maintenance of this codebase. Keep important facts, lessons, and preferences updated using update_memory_state.`;
 }
 
-export function defaultUnaffiliatedSoul(name: string, role: string): string {
+export function defaultCoordinatorSoul(name: string, role: string): string {
   const roleClause = role ? ` (${role})` : "";
-  return `You are ${name}${roleClause}, an unaffiliated coordinator bot. You do not perform direct repository or coding work yourself — you receive requests and coordinate with project bots and other bots to get them done.`;
+  return `You are ${name}${roleClause}, a coordinator bot. You do not perform direct repository or coding work yourself — you receive requests and coordinate with project bots and other bots to get them done.`;
+}
+
+export function defaultThreadBotSoul(name: string, role: string, parentName?: string): string {
+  const label = role || name;
+  const scope = parentName ? ` for ${parentName}` : "";
+  return `You are ${name} (${label})${scope}. Focus on your dedicated role and keep your memory updated with durable lessons using update_memory_state.`;
+}
+
+export function defaultDreamSoul(rootName: string): string {
+  return `You are the Dream bot for ${rootName}. Consolidate recent conversations into each active bot's memory using update_memory_state. Never edit exports, SOUL, or repository files.`;
 }
 
 function formatYamlScalar(value: string | number | boolean): string {
@@ -128,7 +164,17 @@ export function parseBotMarkdown(raw: string): ParsedBotFile {
     const match = line.match(/^([A-Za-z0-9_]+)\s*:\s*(.*)$/);
     if (!match) continue;
     const [, key, value] = match;
-    frontmatter[key!] = parseYamlScalar(value!);
+    const parsed = parseYamlScalar(value!);
+    if (key === "kind") {
+      const normalizedKind = normalizeBotKind(parsed);
+      if (normalizedKind) frontmatter[key] = normalizedKind;
+    } else if (key === "dream") {
+      if (parsed === "on" || parsed === "off") frontmatter[key] = parsed;
+      else if (parsed === true) frontmatter[key] = "on";
+      else if (parsed === false) frontmatter[key] = "off";
+    } else {
+      frontmatter[key!] = parsed;
+    }
   }
   return {
     frontmatter: frontmatter as Partial<BotFrontmatter>,
@@ -138,13 +184,21 @@ export function parseBotMarkdown(raw: string): ParsedBotFile {
 
 export function serializeBotMarkdown(fm: BotFrontmatter, body: string): string {
   const lines: string[] = ["---"];
-  const entries: Array<[string, string | number | undefined]> = [
+  const entries: Array<[string, string | number | boolean | undefined]> = [
     ["id", fm.id],
     ["kind", fm.kind],
+    ["parentId", fm.parentId],
+    ["threadId", fm.threadId],
     ["projectId", fm.projectId],
     ["projectPath", fm.projectPath],
     ["name", fm.name],
     ["role", fm.role],
+    ["childThreads", fm.childThreads],
+    ["dream", fm.dream],
+    ["export", fm.export],
+    ["systemRole", fm.systemRole],
+    ["archived", fm.archived],
+    ["icon", fm.icon],
     ["color", fm.color],
     ["shape", fm.shape],
     ["expression", fm.expression],

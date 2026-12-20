@@ -1,7 +1,8 @@
 // Synthetic data for README screenshots. Never put real bots, projects,
 // machines, conversations, or memory in here.
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import type { BotRecordDto, InboxMessage, SpecialThreadDto } from "../../contract";
+import type { BotRecordDto, InboxMessage } from "../../contract";
+import { DREAM_AVATAR } from "../../lib/appearance";
 
 export const NOW = Date.UTC(2026, 10, 24, 17, 0, 0);
 const min = 60_000;
@@ -30,27 +31,31 @@ export const projects = [
 
 export const projectBots: BotRecordDto[] = [
   bot({
-    id: "projbot_store1", kind: "project", name: "acme-storefront",
+    id: "projbot_store1", kind: "project", name: "acme-storefront", parentId: "bot_chief",
+    childThreads: true, dream: "on",
     avatar: { color: "#FF7A59", shape: "blob", expression: "happy", motion: "playful" },
     projectId: "prj_storefront", projectPath: "/home/demo/src/acme-storefront", projectHostId: "host_studio",
   }),
   bot({
     id: "projbot_atlas1", kind: "project", name: "atlas-api",
+    childThreads: true, dream: "on",
     avatar: { color: "#2EC4B6", shape: "squircle", expression: "focused", motion: "calm" },
     projectId: "prj_atlas", projectPath: "/home/demo/src/atlas-api", projectHostId: "host_studio",
   }),
   bot({
     id: "projbot_garden", kind: "project", name: "pixel-garden",
+    childThreads: true, dream: "on",
     avatar: { color: "#B388FF", shape: "cloud", expression: "sleepy", motion: "calm" },
     projectId: "prj_garden", projectPath: "/home/demo/src/pixel-garden", projectHostId: "host_studio",
   }),
 ];
 
-export const unaffiliatedBots: BotRecordDto[] = [
+export const coordinators: BotRecordDto[] = [
   bot({
-    id: "bot_chief", kind: "unaffiliated", name: "Chief of Staff", role: "Coordinates across projects",
+    id: "bot_chief", kind: "coordinator", name: "Chief of Staff", role: "Coordinates across projects",
+    childThreads: true, dream: "on",
     avatar: { color: "#FFC145", shape: "hexagon", expression: "proud", motion: "calm" },
-    directoryPath: "/demo/.bb/project-bots/unaffiliated/bot_chief",
+    directoryPath: "/demo/.bb/project-bots/coordinators/bot_chief",
   }),
 ];
 
@@ -92,7 +97,8 @@ function thread(p: Partial<PluginSidebarThread> & Pick<PluginSidebarThread, "id"
 }
 
 export const threads: PluginSidebarThread[] = [
-  // Chief of Staff (bound threads)
+  // Chief of Staff (bound threads + Dream bot)
+  thread({ id: "thr_cos_dream", projectId: "prj_personal", title: "Dream", updatedAt: NOW - 40 * min, createdAt: NOW - 10 * 24 * hour }),
   thread({ id: "thr_cos_week", projectId: "prj_personal", title: "Weekly launch checklist", updatedAt: NOW - 5 * min, status: "active", runtimeStatus: "active", indicator: "runtime" }),
   thread({ id: "thr_cos_sync", projectId: "prj_personal", title: "Sync storefront + API release dates", updatedAt: NOW - 3 * hour, indicator: "unread-success", isUnread: true }),
 
@@ -115,22 +121,36 @@ export const threads: PluginSidebarThread[] = [
   thread({ id: "thr_chat_recipe", projectId: "prj_personal", title: "Sourdough schedule for Saturday", updatedAt: NOW - 4 * hour }),
 ];
 
-export const specialThreads: SpecialThreadDto[] = [
-  {
-    threadId: "thr_store_reviewer", botId: "projbot_store1", name: "Reviewer", icon: "shield", color: "#7C5CFF",
-    instruction: "Before landing non-trivial changes, message Reviewer with your branch and a short summary.",
-    rolePrompt: "You are the Reviewer for this project.", createdAt: NOW - 5 * 24 * hour, updatedAt: NOW - 5 * 24 * hour,
-  },
-  {
-    threadId: "thr_store_lander", botId: "projbot_store1", name: "Lander", icon: "rocket", color: "#FF6B6B",
-    instruction: "Once Reviewer approves, hand the branch to Lander to merge and deploy.",
-    createdAt: NOW - 5 * 24 * hour + 1, updatedAt: NOW - 5 * 24 * hour,
-  },
+export const threadBots: BotRecordDto[] = [
+  bot({
+    id: "dreambot_chief", kind: "thread", name: "Dream", role: "Dream",
+    parentId: "bot_chief", threadId: "thr_cos_dream", systemRole: "dream",
+    childThreads: false, dream: "off", avatar: DREAM_AVATAR,
+    soul: "Consolidate recent conversations into each active bot's memory.",
+  }),
+  bot({
+    id: "thrbot_reviewer", kind: "thread", name: "Reviewer", role: "Reviewer",
+    parentId: "projbot_store1", threadId: "thr_store_reviewer", icon: "shield",
+    childThreads: false, dream: "on",
+    avatar: { color: "#7C5CFF", shape: "squircle", expression: "focused", motion: "calm" },
+    export: "Before landing non-trivial changes, message Reviewer with your branch and a short summary.",
+    soul: "You are the Reviewer for acme-storefront.",
+    projectId: "prj_storefront", projectPath: "/home/demo/src/acme-storefront",
+  }),
+  bot({
+    id: "thrbot_lander", kind: "thread", name: "Lander", role: "Lander",
+    parentId: "projbot_store1", threadId: "thr_store_lander", icon: "rocket",
+    childThreads: false, dream: "on",
+    avatar: { color: "#FF6B6B", shape: "round", expression: "proud", motion: "calm" },
+    export: "Once Reviewer approves, hand the branch to Lander to merge and deploy.",
+    soul: "You are the Lander for acme-storefront.",
+    projectId: "prj_storefront", projectPath: "/home/demo/src/acme-storefront",
+  }),
 ];
 
 const storefrontBot = { id: "projbot_store1", name: "acme-storefront", role: "Project Bot", color: "#FF7A59", kind: "project" };
 const atlasBot = { id: "projbot_atlas1", name: "atlas-api", role: "Project Bot", color: "#2EC4B6", kind: "project" };
-const chiefBot = { id: "bot_chief", name: "Chief of Staff", role: "Coordinates across projects", color: "#FFC145", kind: "unaffiliated" };
+const chiefBot = { id: "bot_chief", name: "Chief of Staff", role: "Coordinates across projects", color: "#FFC145", kind: "coordinator" };
 
 export const inboxMessages: InboxMessage[] = [
   {

@@ -142,6 +142,7 @@ export const automatedThreadDefinitionSchema = z.object({
   hidden: z.boolean(),
   providerId: z.string().max(120),
   model: z.string().max(160),
+  reasoningLevel: z.enum(["low", "medium", "high", "max"]).optional(),
   schedule: automatedThreadScheduleSchema,
   activity: automatedThreadActivitySchema,
   soul: z.string().max(8192),

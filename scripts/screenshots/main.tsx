@@ -40,6 +40,22 @@ function Icon({ name, fallback, ...props }: { name: string; fallback?: string; c
 function Glyph({ indicator }: { indicator: string }) {
   return h("span", { className: "inline-block size-2 rounded-full bg-amber-400", title: indicator });
 }
+function MockProviderModelPicker({ value }: { value: { providerId: string; model: string; reasoningLevel?: string } }) {
+  return h(
+    "button",
+    {
+      type: "button",
+      className:
+        "inline-flex h-8 items-center gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-xs",
+    },
+    [
+      h("span", { key: "p", className: "text-muted-foreground" }, value.providerId || "Provider"),
+      h("span", { key: "s", className: "text-muted-foreground/50" }, "·"),
+      h("span", { key: "m" }, value.model || "Default model"),
+      value.reasoningLevel ? h("span", { key: "r", className: "rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground" }, value.reasoningLevel) : null,
+    ],
+  );
+}
 // loadPluginApp/renderSlot reinstall the runtime, so patch on every install.
 let runtimeValue: any;
 Object.defineProperty(globalThis, "__bbPluginRuntime", {
@@ -47,7 +63,16 @@ Object.defineProperty(globalThis, "__bbPluginRuntime", {
   get: () => runtimeValue,
   set(next) {
     runtimeValue = next?.pluginSdkApp
-      ? { ...next, pluginSdkApp: { ...next.pluginSdkApp, Markdown, experimental_Icon: Icon, experimental_ThreadStatusGlyph: Glyph } }
+      ? {
+          ...next,
+          pluginSdkApp: {
+            ...next.pluginSdkApp,
+            Markdown,
+            experimental_Icon: Icon,
+            experimental_ThreadStatusGlyph: Glyph,
+            experimental_ProviderModelPicker: MockProviderModelPicker,
+          },
+        }
       : next;
   },
 });
@@ -288,16 +313,6 @@ if (scene === "sidebar") {
                 defaults: { providerId: "claude-code", model: "claude-sonnet-4-5" },
                 items: sampleItems,
               }),
-              loadProviders: async () => [
-                {
-                  id: "claude-code",
-                  name: "Claude Code",
-                  models: [
-                    { id: "claude-sonnet-4-5", displayName: "Claude Sonnet 4.5", isDefault: true },
-                    { id: "claude-opus-4-5", displayName: "Claude Opus 4.5", isDefault: false },
-                  ],
-                },
-              ],
               onSaveDefinition: async (_pid, def) => {
                 const found = sampleItems.find((i) => i.definition.id === def.id) ?? sampleItems[0]!;
                 return { ...found, definition: def };

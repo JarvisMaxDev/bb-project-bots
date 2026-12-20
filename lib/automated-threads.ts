@@ -49,6 +49,8 @@ export type AutomatedThreadDefinition = {
   providerId: string;
   /** Optional model override (empty = use default/configured model). */
   model: string;
+  /** Optional reasoning level override from BB's native ProviderModelPicker. */
+  reasoningLevel?: "low" | "medium" | "high" | "max";
   schedule: AutomatedThreadSchedule;
   activity: AutomatedThreadActivity;
   /** System instructions / SOUL for the thread bot. */

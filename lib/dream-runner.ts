@@ -337,11 +337,12 @@ async function runSingleDreamTurn(
   target: ResolvedBotTarget,
   prompt: string,
   clearContextBeforeSend: boolean,
-  overrides?: { providerId?: string; model?: string; hidden?: boolean },
+  overrides?: { providerId?: string; model?: string; reasoningLevel?: string; hidden?: boolean },
 ): Promise<string> {
   const config = store.getDreamConfig();
   const providerId = overrides?.providerId || config.providerId;
   const model = overrides?.model || config.model;
+  const reasoningLevel = overrides?.reasoningLevel;
   const visibility = overrides?.hidden ? "hidden" : "visible";
   const dreamTarget = dreamSessionTargetFor(target);
   let dreamThreadId = await ensureUsableRootDreamThread(bb, store, rootBot);
@@ -364,6 +365,7 @@ async function runSingleDreamTurn(
       projectId: personalProjectId,
       providerId,
       model,
+      ...(reasoningLevel ? { reasoningLevel } : {}),
       visibility,
       environment: { type: "host", workspace: { type: "personal" } },
       input: [
@@ -688,6 +690,7 @@ async function createAutomatedThreadInstance(
       projectId: personalProjectId,
       ...(providerId ? { providerId } : {}),
       ...(model ? { model } : {}),
+      ...(def.reasoningLevel ? { reasoningLevel: def.reasoningLevel } : {}),
       visibility,
       environment: { type: "host", workspace: { type: "personal" } },
       title: `🌙 Dream · ${rootBot.name}`,
@@ -704,6 +707,7 @@ async function createAutomatedThreadInstance(
     projectId: project.id,
     ...(providerId ? { providerId } : {}),
     ...(model ? { model } : {}),
+    ...(def.reasoningLevel ? { reasoningLevel: def.reasoningLevel } : {}),
     visibility,
     environment: { type: "project-default" },
     title: trimmedName,
@@ -856,7 +860,7 @@ export async function runAutomatedThreadAction(
           { kind: "project", bot: projBot, project },
           prompt,
           true,
-          { providerId, model, hidden: def.hidden },
+          { providerId, model, reasoningLevel: def.reasoningLevel, hidden: def.hidden },
         );
 
         // Also consolidate opted-in (dream: "on") child thread bots within the same project

@@ -5,7 +5,10 @@ import { EXPORT_MAX_CHARS, randomAvatar, type BotAvatar } from "../lib/appearanc
 import { usePortalScopeProps } from "../lib/portal-scope";
 import { AvatarAppearance } from "./avatar-appearance";
 import { BotIcon } from "./bot-icon";
-import { SPECIAL_THREAD_PRESETS, SpecialThreadBadgeIcon } from "./special-thread-icon";
+import { BUILT_IN_AUTOMATED_THREADS, type AutomatedThreadDefinition } from "../lib/automated-threads";
+import { SpecialThreadBadgeIcon } from "./special-thread-icon";
+
+const THREAD_ROLE_PRESETS = BUILT_IN_AUTOMATED_THREADS.filter((d) => d.builtInId !== "dream");
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -109,13 +112,13 @@ export function BotEditorDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const applyPreset = (preset: (typeof SPECIAL_THREAD_PRESETS)[number]) => {
+  const applyPreset = (preset: AutomatedThreadDefinition) => {
     setName(preset.name);
-    setRole(preset.name);
+    setRole(preset.role || preset.name);
     setIcon(preset.icon);
     setAvatar((prev) => ({ ...prev, color: preset.color }));
-    setExportText(preset.instruction);
-    setSoul(preset.rolePrompt);
+    setExportText(preset.export ?? "");
+    setSoul(preset.soul);
     setChildThreads(false);
   };
 
@@ -223,7 +226,7 @@ export function BotEditorDialog({
 
         {isCreateThread ? (
           <div className="flex flex-wrap gap-1.5 border-b border-border pb-2.5">
-            {SPECIAL_THREAD_PRESETS.map((preset) => (
+            {THREAD_ROLE_PRESETS.map((preset) => (
               <button
                 key={preset.id}
                 type="button"
@@ -325,14 +328,16 @@ export function BotEditorDialog({
                     />
                     <span>Work through child threads</span>
                   </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={dream === "on"}
-                      onChange={(e) => setDream(e.target.checked ? "on" : "off")}
-                    />
-                    <span>Dream Mode enabled</span>
-                  </label>
+                  {kind === "thread" ? (
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={dream === "on"}
+                        onChange={(e) => setDream(e.target.checked ? "on" : "off")}
+                      />
+                      <span>Consolidate memory during project Dream</span>
+                    </label>
+                  ) : null}
                 </div>
               ) : null}
 

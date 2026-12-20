@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { experimental_ProviderModelPicker as ProviderModelPicker } from "@get-bb/plugin-sdk/app";
 import {
   SPECIAL_THREAD_ICON_IDS,
   type AutomatedThreadDefinitionDto,
   type AutomatedThreadEvaluationDto,
   type AutomatedThreadItemViewDto,
   type AutomatedThreadsProjectViewDto,
-  type ProviderModelsDto,
   type SpecialThreadIconId,
 } from "../contract";
 import { SPECIAL_THREAD_COLORS, SPECIAL_THREAD_ICON_LABELS, SpecialThreadBadgeIcon } from "./special-thread-icon";
@@ -104,7 +104,8 @@ function createBlankCustomDefinition(): AutomatedThreadDefinitionDto {
     },
     soul: "You are a dedicated automated thread for this project. Focus on your assigned check-in and report concise, actionable findings.",
     export: "",
-    heartbeatPrompt: "Review recent project conversations and report anything that needs attention. If nothing warrants action, reply 'Nothing to report.'",
+    heartbeatPrompt:
+      "Review recent project conversations and report anything that needs attention. If nothing warrants action, reply 'Nothing to report.'",
   };
 }
 
@@ -112,7 +113,6 @@ export function AutomatedThreadsDialog({
   projects,
   initialProjectId,
   loadProjectView,
-  loadProviders,
   onSaveDefinition,
   onDeleteDefinition,
   onRunNow,
@@ -122,7 +122,6 @@ export function AutomatedThreadsDialog({
   projects: ProjectOption[];
   initialProjectId: string;
   loadProjectView: (projectId: string) => Promise<AutomatedThreadsProjectViewDto>;
-  loadProviders: () => Promise<ProviderModelsDto[]>;
   onSaveDefinition: (projectId: string, definition: AutomatedThreadDefinitionDto) => Promise<AutomatedThreadItemViewDto>;
   onDeleteDefinition: (projectId: string, definitionId: string) => Promise<void>;
   onRunNow: (
@@ -135,7 +134,6 @@ export function AutomatedThreadsDialog({
 }) {
   const [projectId, setProjectId] = useState(initialProjectId || projects[0]?.projectId || "");
   const [view, setView] = useState<AutomatedThreadsProjectViewDto | null>(null);
-  const [providers, setProviders] = useState<ProviderModelsDto[]>([]);
   const [selectedId, setSelectedId] = useState<string>("dream");
   const [draft, setDraft] = useState<AutomatedThreadDefinitionDto | null>(null);
   const [isNewCustom, setIsNewCustom] = useState(false);
@@ -172,12 +170,6 @@ export function AutomatedThreadsDialog({
   );
 
   useEffect(() => {
-    void loadProviders()
-      .then((list) => setProviders(list))
-      .catch(() => {});
-  }, [loadProviders]);
-
-  useEffect(() => {
     if (projectId) {
       void refreshView(projectId);
     }
@@ -212,9 +204,6 @@ export function AutomatedThreadsDialog({
     setFeedback(null);
   };
 
-  const activeProvider = providers.find((p) => p.id === (draft?.providerId ?? ""));
-  const availableModels = activeProvider?.models ?? [];
-
   const handleSave = async () => {
     if (!draft || !projectId) return;
     if (!draft.name.trim()) {
@@ -233,7 +222,7 @@ export function AutomatedThreadsDialog({
       const updated = await onSaveDefinition(projectId, cleaned);
       setIsNewCustom(false);
       await refreshView(projectId, updated.definition.id);
-      setFeedback({ tone: "info", text: `Saved ${updated.definition.name} settings.` });
+      setFeedback({ tone: "info", text: `Saved ${updated.definition.name}.` });
     } catch (cause) {
       setFeedback({ tone: "error", text: cause instanceof Error ? cause.message : String(cause) });
     } finally {
@@ -248,7 +237,7 @@ export function AutomatedThreadsDialog({
     try {
       await onDeleteDefinition(projectId, draft.id);
       await refreshView(projectId, "dream");
-      setFeedback({ tone: "info", text: `Deleted custom definition "${draft.name}".` });
+      setFeedback({ tone: "info", text: `Deleted "${draft.name}".` });
     } catch (cause) {
       setFeedback({ tone: "error", text: cause instanceof Error ? cause.message : String(cause) });
     } finally {
@@ -276,6 +265,9 @@ export function AutomatedThreadsDialog({
 
   const isDream = draft?.builtInId === "dream";
   const evalMeta = selectedItem && !isNewCustom ? statusMeta(selectedItem.evaluation) : null;
+  const effectiveProviderId = draft?.providerId || view?.defaults.providerId || "claude-code";
+  const effectiveModel = draft?.model || view?.defaults.model || "";
+  const hasModelOverride = Boolean(draft?.providerId || draft?.model);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving && !runningAction) onClose(); }}>
@@ -288,7 +280,7 @@ export function AutomatedThreadsDialog({
             <div>
               <DialogTitle className="text-base">Automated Threads</DialogTitle>
               <DialogDescription className="text-xs">
-                Per-project built-in and custom automated threads. All automation and auto-creation default OFF.
+                Manage Dream, built-in roles, and custom automated threads per project. Everything defaults OFF.
               </DialogDescription>
             </div>
             {projects.length > 0 && (
@@ -320,7 +312,7 @@ export function AutomatedThreadsDialog({
             No standard projects found.
           </div>
         ) : (
-          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[220px_1fr]">
+          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[210px_1fr]">
             {/* Left rail: Built-in & custom definitions */}
             <aside className="flex min-h-0 flex-col border-b border-border/70 bg-muted/20 md:border-r md:border-b-0">
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
@@ -414,7 +406,33 @@ export function AutomatedThreadsDialog({
             <div className="min-h-0 overflow-y-auto px-5 py-4">
               {draft && (
                 <div className="space-y-4">
-                  {/* Live Next Run / Skip Reason banner */}
+                  {/* Top title + master On/Off switch */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {isDream ? (
+                        <span className="text-lg" aria-hidden="true">🌙</span>
+                      ) : (
+                        <SpecialThreadBadgeIcon icon={draft.icon} color={draft.color} size="md" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-foreground">{draft.name}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {draft.isCustom ? "Custom automated thread" : `Built-in · ${view?.projectName}`}
+                        </div>
+                      </div>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs font-medium">
+                      <input
+                        type="checkbox"
+                        checked={draft.enabled}
+                        onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                        className="size-3.5 rounded border-input accent-primary"
+                      />
+                      <span>{draft.enabled ? "Enabled" : "Off"}</span>
+                    </label>
+                  </div>
+
+                  {/* Live Status / Next Run / Skip Reason banner */}
                   {selectedItem && !isNewCustom && evalMeta && (
                     <div
                       data-automated-status={selectedItem.evaluation.state}
@@ -471,9 +489,9 @@ export function AutomatedThreadsDialog({
                     </div>
                   )}
 
-                  {/* Identity (editable for custom, read-only badge for built-ins) */}
-                  {draft.isCustom ? (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* Custom identity fields */}
+                  {draft.isCustom && (
+                    <div className="grid grid-cols-1 gap-3 rounded-md border border-border/70 bg-background/40 p-3 sm:grid-cols-2">
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium text-foreground">Name</label>
                         <input
@@ -524,316 +542,268 @@ export function AutomatedThreadsDialog({
                         </div>
                       </div>
                     </div>
-                  ) : (
-                    <div className="flex items-center gap-2.5">
-                      {isDream ? (
-                        <span className="text-lg" aria-hidden="true">🌙</span>
-                      ) : (
-                        <SpecialThreadBadgeIcon icon={draft.icon} color={draft.color} size="md" />
-                      )}
-                      <div>
-                        <div className="text-sm font-semibold text-foreground">{draft.name}</div>
-                        <div className="text-[11px] text-muted-foreground">
-                          Built-in automated thread definition for {view?.projectName}
-                        </div>
-                      </div>
-                    </div>
                   )}
 
-                  {/* Independent toggles: Enablement, Auto-create, Heartbeat, Hidden */}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border/70 bg-background/50 p-2.5">
-                      <input
-                        type="checkbox"
-                        checked={draft.enabled}
-                        onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                        className="mt-0.5 size-3.5 rounded border-input accent-primary"
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium text-foreground">Enabled</span>
-                        <span className="block text-[11px] text-muted-foreground">
-                          Master switch for this automated thread.
-                        </span>
-                      </span>
-                    </label>
-
-                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border/70 bg-background/50 p-2.5">
-                      <input
-                        type="checkbox"
-                        checked={draft.hidden}
-                        onChange={(e) => setDraft({ ...draft, hidden: e.target.checked })}
-                        className="mt-0.5 size-3.5 rounded border-input accent-primary"
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium text-foreground">Hidden thread</span>
-                        <span className="block text-[11px] text-muted-foreground">
-                          Keep spawned thread hidden from sidebar.
-                        </span>
-                      </span>
-                    </label>
-
-                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border/70 bg-background/50 p-2.5">
-                      <input
-                        type="checkbox"
-                        checked={draft.autoCreate}
-                        onChange={(e) => setDraft({ ...draft, autoCreate: e.target.checked })}
-                        className="mt-0.5 size-3.5 rounded border-input accent-primary"
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium text-foreground">Auto-create thread</span>
-                        <span className="block text-[11px] text-muted-foreground">
-                          Automatically spawn thread when missing.
-                        </span>
-                      </span>
-                    </label>
-
-                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border/70 bg-background/50 p-2.5">
-                      <input
-                        type="checkbox"
-                        checked={draft.heartbeat}
-                        onChange={(e) => setDraft({ ...draft, heartbeat: e.target.checked })}
-                        className="mt-0.5 size-3.5 rounded border-input accent-primary"
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium text-foreground">Scheduled heartbeat</span>
-                        <span className="block text-[11px] text-muted-foreground">
-                          Run scheduled {isDream ? "Dream consolidation" : "check-in"} turns.
-                        </span>
-                      </span>
-                    </label>
-                  </div>
-
-                  {/* Model defaults */}
-                  <div className="space-y-2 rounded-md border border-border/70 bg-background/40 p-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Model Defaults
+                  {/* Native BB Provider & Model Picker */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/40 p-3">
+                    <div>
+                      <div className="text-xs font-medium text-foreground">Model</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {hasModelOverride
+                          ? "Per-definition override"
+                          : view?.defaults.model
+                            ? `Using default (${view.defaults.providerId}/${view.defaults.model})`
+                            : "Choose a provider and model"}
+                      </div>
                     </div>
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-foreground">Agent / Provider</label>
-                        <select
-                          aria-label="Agent / Provider"
-                          value={draft.providerId}
-                          onChange={(e) => {
-                            const nextProv = e.target.value;
-                            const found = providers.find((p) => p.id === nextProv);
-                            const defModel = found?.models.find((m) => m.isDefault) ?? found?.models[0];
-                            setDraft({
-                              ...draft,
-                              providerId: nextProv,
-                              model: nextProv ? (defModel?.id ?? "") : "",
-                            });
-                          }}
-                          className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                    <div className="flex items-center gap-2">
+                      <ProviderModelPicker
+                        value={{
+                          providerId: effectiveProviderId,
+                          model: effectiveModel,
+                          reasoningLevel: draft.reasoningLevel ?? "medium",
+                        }}
+                        routing={{ kind: "project", projectId }}
+                        align="end"
+                        onChange={(next) =>
+                          setDraft({
+                            ...draft,
+                            providerId: next.providerId,
+                            model: next.model,
+                            reasoningLevel: next.reasoningLevel === "low" || next.reasoningLevel === "medium" || next.reasoningLevel === "high" || next.reasoningLevel === "max"
+                              ? next.reasoningLevel
+                              : undefined,
+                          })
+                        }
+                      />
+                      {hasModelOverride && (
+                        <button
+                          type="button"
+                          onClick={() => setDraft({ ...draft, providerId: "", model: "", reasoningLevel: undefined })}
+                          className="text-[11px] text-muted-foreground hover:text-foreground"
                         >
-                          <option value="">
-                            {view?.defaults.providerId
-                              ? `Inherit default (${view.defaults.providerId})`
-                              : "Select provider…"}
-                          </option>
-                          {providers.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-foreground">Model</label>
-                        <select
-                          aria-label="Model"
-                          value={draft.model}
-                          disabled={!draft.providerId && availableModels.length === 0}
-                          onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-                          className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-60"
-                        >
-                          <option value="">
-                            {view?.defaults.model
-                              ? `Inherit default (${view.defaults.model})`
-                              : "Select model…"}
-                          </option>
-                          {availableModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.displayName}
-                              {m.isDefault ? " (default)" : ""}
-                            </option>
-                          ))}
-                          {draft.model && !availableModels.some((m) => m.id === draft.model) && (
-                            <option value={draft.model}>{draft.model}</option>
-                          )}
-                        </select>
-                      </div>
+                          Reset
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* Schedule & Activity Conditions */}
+                  {/* Capability 1: Thread creation & visibility */}
+                  <div className="space-y-2.5 rounded-md border border-border/70 bg-background/40 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="flex cursor-pointer items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={draft.autoCreate}
+                          onChange={(e) => setDraft({ ...draft, autoCreate: e.target.checked })}
+                          className="mt-0.5 size-3.5 rounded border-input accent-primary"
+                        />
+                        <span>
+                          <span className="block text-xs font-medium text-foreground">Auto-create thread</span>
+                          <span className="block text-[11px] text-muted-foreground">
+                            Automatically spawn this thread when missing.
+                          </span>
+                        </span>
+                      </label>
+
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={draft.hidden}
+                          onChange={(e) => setDraft({ ...draft, hidden: e.target.checked })}
+                          className="size-3.5 rounded border-input accent-primary"
+                        />
+                        <span>Hidden from sidebar</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Capability 2: Scheduled heartbeat + schedule & activity conditions */}
                   <div className="space-y-3 rounded-md border border-border/70 bg-background/40 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Schedule & Activity Conditions
-                      </span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        TZ: {draft.schedule.timezone || view?.timezone || "Local"}
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex cursor-pointer items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={draft.heartbeat}
+                          onChange={(e) => setDraft({ ...draft, heartbeat: e.target.checked })}
+                          className="mt-0.5 size-3.5 rounded border-input accent-primary"
+                        />
+                        <span>
+                          <span className="block text-xs font-medium text-foreground">Scheduled heartbeat</span>
+                          <span className="block text-[11px] text-muted-foreground">
+                            Run scheduled {isDream ? "Dream memory consolidation" : "check-in"} turns when conditions are met.
+                          </span>
+                        </span>
+                      </label>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                        {draft.schedule.timezone || view?.timezone || "Local"}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-foreground">Schedule mode</label>
-                        <select
-                          aria-label="Schedule mode"
-                          value={draft.schedule.mode}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              schedule: {
-                                ...draft.schedule,
-                                mode: e.target.value as AutomatedThreadDefinitionDto["schedule"]["mode"],
-                              },
-                            })
-                          }
-                          className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                        >
-                          <option value="nightly">Nightly (local time)</option>
-                          <option value="interval">Interval (minutes)</option>
-                          <option value="cron">Cron expression</option>
-                        </select>
-                      </div>
-
-                      {draft.schedule.mode === "nightly" ? (
+                    <div className={`space-y-3 border-t border-border/50 pt-3 ${draft.heartbeat ? "" : "opacity-60"}`}>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-foreground">Local time</label>
-                          <input
-                            type="time"
-                            aria-label="Local time"
-                            value={draft.schedule.localTime}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                schedule: { ...draft.schedule, localTime: e.target.value || "02:00" },
-                              })
-                            }
-                            className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                          />
-                        </div>
-                      ) : draft.schedule.mode === "interval" ? (
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-foreground">Every (minutes)</label>
-                          <input
-                            type="number"
-                            min={5}
-                            max={10080}
-                            aria-label="Interval minutes"
-                            value={draft.schedule.intervalMinutes}
+                          <label className="text-[11px] font-medium text-foreground">Schedule</label>
+                          <select
+                            aria-label="Schedule mode"
+                            value={draft.schedule.mode}
                             onChange={(e) =>
                               setDraft({
                                 ...draft,
                                 schedule: {
                                   ...draft.schedule,
-                                  intervalMinutes: Math.max(5, Math.min(10080, Number(e.target.value) || 60)),
+                                  mode: e.target.value as AutomatedThreadDefinitionDto["schedule"]["mode"],
+                                },
+                              })
+                            }
+                            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                          >
+                            <option value="nightly">Nightly (local time)</option>
+                            <option value="interval">Interval (minutes)</option>
+                            <option value="cron">Cron expression</option>
+                          </select>
+                        </div>
+
+                        {draft.schedule.mode === "nightly" ? (
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-foreground">Local time</label>
+                            <input
+                              type="time"
+                              aria-label="Local time"
+                              value={draft.schedule.localTime}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  schedule: { ...draft.schedule, localTime: e.target.value || "02:00" },
+                                })
+                              }
+                              className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                            />
+                          </div>
+                        ) : draft.schedule.mode === "interval" ? (
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-foreground">Every (minutes)</label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={10080}
+                              aria-label="Interval minutes"
+                              value={draft.schedule.intervalMinutes}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  schedule: {
+                                    ...draft.schedule,
+                                    intervalMinutes: Math.max(5, Math.min(10080, Number(e.target.value) || 60)),
+                                  },
+                                })
+                              }
+                              className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                            />
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-foreground">Cron (5-field local)</label>
+                            <input
+                              type="text"
+                              aria-label="Cron expression"
+                              value={draft.schedule.cron}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  schedule: { ...draft.schedule, cron: e.target.value },
+                                })
+                              }
+                              placeholder="0 2 * * *"
+                              className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 items-center gap-2.5 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-foreground">
+                            Min meaningful user turns since last success
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={500}
+                            aria-label="Minimum meaningful user turns"
+                            value={draft.activity.minMeaningfulUserTurns}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                activity: {
+                                  ...draft.activity,
+                                  minMeaningfulUserTurns: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
                                 },
                               })
                             }
                             className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                           />
                         </div>
-                      ) : (
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-foreground">Cron (5-field local)</label>
+
+                        <label className="flex cursor-pointer items-center gap-2 pt-4 text-xs">
                           <input
-                            type="text"
-                            aria-label="Cron expression"
-                            value={draft.schedule.cron}
+                            type="checkbox"
+                            checked={draft.activity.excludeAutomation}
                             onChange={(e) =>
                               setDraft({
                                 ...draft,
-                                schedule: { ...draft.schedule, cron: e.target.value },
+                                activity: { ...draft.activity, excludeAutomation: e.target.checked },
                               })
                             }
-                            placeholder="0 2 * * *"
-                            className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                            className="size-3.5 rounded border-input accent-primary"
                           />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 items-center gap-2.5 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-foreground">
-                          Min meaningful user turns since last success
+                          <span>Exclude automation & bot-to-bot turns</span>
                         </label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={500}
-                          aria-label="Minimum meaningful user turns"
-                          value={draft.activity.minMeaningfulUserTurns}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              activity: {
-                                ...draft.activity,
-                                minMeaningfulUserTurns: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
-                              },
-                            })
-                          }
-                          className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                        />
                       </div>
-
-                      <label className="flex cursor-pointer items-center gap-2 pt-4 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={draft.activity.excludeAutomation}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              activity: { ...draft.activity, excludeAutomation: e.target.checked },
-                            })
-                          }
-                          className="size-3.5 rounded border-input accent-primary"
-                        />
-                        <span>Exclude automation & bot-to-bot turns</span>
-                      </label>
                     </div>
                   </div>
 
-                  {/* Prompts / Contract (non-Dream) */}
+                  {/* Instructions & Prompts (expanded for custom, collapsible for built-ins) */}
                   {!isDream && (
-                    <div className="space-y-2.5 rounded-md border border-border/70 bg-background/40 p-3">
-                      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Instructions & Heartbeat Prompt
+                    <details
+                      open={draft.isCustom}
+                      className="rounded-md border border-border/70 bg-background/40 p-3"
+                    >
+                      <summary className="cursor-pointer select-none text-xs font-medium text-foreground">
+                        Instructions, standing contract & heartbeat prompt
+                      </summary>
+                      <div className="mt-3 space-y-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-foreground">System instructions (SOUL)</label>
+                          <textarea
+                            rows={2}
+                            value={draft.soul}
+                            onChange={(e) => setDraft({ ...draft, soul: e.target.value })}
+                            className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-foreground">
+                            Standing contract exported to sibling threads (optional)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={draft.export ?? ""}
+                            onChange={(e) => setDraft({ ...draft, export: e.target.value })}
+                            className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-foreground">Heartbeat prompt</label>
+                          <textarea
+                            rows={2}
+                            value={draft.heartbeatPrompt}
+                            onChange={(e) => setDraft({ ...draft, heartbeatPrompt: e.target.value })}
+                            className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                          />
+                        </div>
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-foreground">System instructions (SOUL)</label>
-                        <textarea
-                          rows={2}
-                          value={draft.soul}
-                          onChange={(e) => setDraft({ ...draft, soul: e.target.value })}
-                          className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-foreground">
-                          Standing contract exported to sibling threads (optional)
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={draft.export ?? ""}
-                          onChange={(e) => setDraft({ ...draft, export: e.target.value })}
-                          className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-foreground">Heartbeat prompt</label>
-                        <textarea
-                          rows={2}
-                          value={draft.heartbeatPrompt}
-                          onChange={(e) => setDraft({ ...draft, heartbeatPrompt: e.target.value })}
-                          className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                        />
-                      </div>
-                    </div>
+                    </details>
                   )}
 
                   {feedback && (

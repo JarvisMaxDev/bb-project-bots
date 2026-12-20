@@ -2,7 +2,10 @@ import type { PluginSidebarThread, PluginThreadActionTarget } from "@get-bb/plug
 
 // A pending environment can have display metadata but no reusable ID yet.
 export function threadActionTarget(thread: PluginSidebarThread): PluginThreadActionTarget {
-  return { ...thread, environment: thread.environment?.id
-    ? { id: thread.environment.id, path: thread.environment.path }
-    : null };
+  return {
+    ...thread,
+    environment: thread.environment?.id
+      ? { id: thread.environment.id, path: thread.environment.path, status: "ready", hostLifecycle: "active" }
+      : null,
+  };
 }

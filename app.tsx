@@ -1444,16 +1444,24 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
             ) : null}
           </div>
           <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant={automatedSummary.some((s) => s.enabledCount > 0) ? "secondary" : "ghost"}
-              className="h-6 px-1.5 text-[11px]"
-              aria-label="Automated threads settings"
-              onClick={() => setAutomatedDialogProjectId(projectBots[0]?.projectId ?? "")}
-            >
-              🌙
-            </Button>
+            {(() => {
+              const activeAutoTotal = automatedSummary.reduce((sum, s) => sum + s.enabledCount, 0);
+              return (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activeAutoTotal > 0 ? "secondary" : "ghost"}
+                  className="h-6 gap-1 px-1.5 text-[11px]"
+                  aria-label="Automated threads settings"
+                  onClick={() => setAutomatedDialogProjectId(projectBots[0]?.projectId ?? "")}
+                >
+                  <Icon name="Sparkles" className="size-3" />
+                  {activeAutoTotal > 0 ? (
+                    <span className="font-mono text-[10px]">{activeAutoTotal}</span>
+                  ) : null}
+                </Button>
+              );
+            })()}
             <Button
               type="button"
               size="sm"
@@ -1638,7 +1646,6 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
               .map((b) => ({ projectId: b.projectId, name: b.name }))}
             initialProjectId={automatedDialogProjectId || projectBots[0]?.projectId || ""}
             loadProjectView={(pid) => rpc.call("automated_threads_get", { projectId: pid })}
-            loadProviders={async () => (await rpc.call("dream_providers", null)).providers}
             onSaveDefinition={async (pid, def) => {
               const saved = await rpc.call("automated_threads_save", { projectId: pid, definition: def });
               void refresh();

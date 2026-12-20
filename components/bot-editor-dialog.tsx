@@ -199,19 +199,19 @@ export function BotEditorDialog({
     ? "New coordinator bot"
     : isCreateThread
       ? target.threadId
-        ? `Promote to thread bot · ${target.parentBotName}`
-        : `New thread bot · ${target.parentBotName}`
+        ? `Promote to bot automated thread · ${target.parentBotName}`
+        : `New bot automated thread · ${target.parentBotName}`
       : initialBot?.kind === "project"
         ? `Edit project bot · ${initialBot.name}`
         : initialBot?.kind === "thread"
-          ? `Edit thread bot · ${initialBot.name}`
+          ? `Edit bot automated thread · ${initialBot.name}`
           : `Edit coordinator · ${initialBot?.name ?? ""}`;
 
   const description =
     kind === "coordinator"
       ? "Coordinator bot. Optionally adopts project bots as children and delegates work by messaging them."
       : kind === "thread"
-        ? "Thread bot owning one thread (and optional child threads). Its export is injected into sibling threads on this project."
+        ? "Bot automated thread owning one dedicated thread (and optional child threads). Its export is injected into sibling threads on this project."
         : "Project bot stored in ~/.bb/project-bots/ as frontmatter + markdown memory.";
 
   const exportOverCap = exportText.trim().length > EXPORT_MAX_CHARS;

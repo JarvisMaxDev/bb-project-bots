@@ -208,7 +208,7 @@ function ThreadTreeItem({
         key: "thread-bot-edit",
         group: "0_special",
         action: {
-          label: isDream ? "Inspect Dream bot…" : "Edit thread bot…",
+          label: isDream ? "Inspect Dream thread…" : "Edit bot automated thread…",
           detail: threadBot.role || threadBot.name,
           icon: "Sparkles",
           run: () => onEditThreadBot(threadBot),
@@ -219,7 +219,7 @@ function ThreadTreeItem({
         key: "thread-bot-promote",
         group: "0_special",
         action: {
-          label: "Promote to thread bot…",
+          label: "Promote to bot automated thread…",
           detail: "Give this thread its own role, memory, and optional export",
           icon: "Sparkles",
           run: () => onPromoteThreadBot(thread),
@@ -384,7 +384,7 @@ function ThreadTreeItem({
               }`}
               title={
                 threadBot
-                  ? `${threadBot.name}${threadBot.role && threadBot.role !== threadBot.name ? ` · ${threadBot.role}` : ""} · ${isDream ? "Dream bot" : "Thread bot"}`
+                  ? `${threadBot.name}${threadBot.role && threadBot.role !== threadBot.name ? ` · ${threadBot.role}` : ""} · ${isDream ? "Dream · Bot automated thread" : "Bot automated thread"}`
                   : undefined
               }
             >
@@ -473,7 +473,6 @@ function BotGroupRow({
   onDemoteThreadBot,
   onOpenBot,
   onNewChat,
-  onNewThreadBot,
   onTogglePin,
   onAutomatedThreads,
   onDreamNow,
@@ -505,10 +504,9 @@ function BotGroupRow({
   onDemoteThreadBot: (botId: string) => void;
   onOpenBot: () => void;
   onNewChat: () => void;
-  onNewThreadBot?: () => void;
   onTogglePin: () => void;
   onAutomatedThreads?: () => void;
-  onDreamNow: () => void;
+  onDreamNow?: () => void;
   onEditBot: () => void;
   onDeleteBot?: () => void;
   onSelectThread: (threadId: string, split: boolean) => void;
@@ -736,7 +734,7 @@ function BotGroupRow({
               </span>
             </button>
 
-            {onNewThreadBot ? (
+            {onAutomatedThreads ? (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
                   <Button
@@ -744,7 +742,7 @@ function BotGroupRow({
                     size="icon"
                     variant="ghost"
                     className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 shrink-0"
-                    aria-label={`New conversation or thread bot with ${bot.name}`}
+                    aria-label={`New conversation or automated thread for ${bot.name}`}
                     onClick={(e) => e.stopPropagation()}
                   >
                     +
@@ -755,7 +753,7 @@ function BotGroupRow({
                     {...portalScope}
                     align="end"
                     sideOffset={4}
-                    className="z-50 min-w-44 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+                    className="z-50 min-w-48 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
                   >
                     <DropdownMenu.Item
                       className="pb-menu-item flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-xs outline-none"
@@ -766,10 +764,10 @@ function BotGroupRow({
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                       className="pb-menu-item flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-xs outline-none"
-                      onSelect={() => onNewThreadBot()}
+                      onSelect={() => onAutomatedThreads()}
                     >
                       <Icon name="Sparkles" className="size-3.5 text-amber-500" />
-                      <span>New thread bot…</span>
+                      <span>Bot automated threads…</span>
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
@@ -810,9 +808,9 @@ function BotGroupRow({
             <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onNewChat}>
               New conversation
             </ContextMenu.Item>
-            {onNewThreadBot ? (
-              <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onNewThreadBot}>
-                New thread bot…
+            {onAutomatedThreads ? (
+              <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onAutomatedThreads}>
+                Bot automated threads…
               </ContextMenu.Item>
             ) : null}
             {lastViewedThreadId && threadIds.has(lastViewedThreadId) ? (
@@ -824,14 +822,11 @@ function BotGroupRow({
             <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onTogglePin}>
               {pinned ? "Unpin bot" : "Pin bot"}
             </ContextMenu.Item>
-            {onAutomatedThreads ? (
-              <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onAutomatedThreads}>
-                Automated threads…
+            {onDreamNow ? (
+              <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onDreamNow}>
+                Dream now 🌙
               </ContextMenu.Item>
             ) : null}
-            <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onDreamNow}>
-              Dream now 🌙
-            </ContextMenu.Item>
             <ContextMenu.Item className="pb-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none" onSelect={onEditBot}>
               Edit bot…
             </ContextMenu.Item>
@@ -1371,16 +1366,8 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
       onDemoteThreadBot={handleDemoteThreadBot}
       onOpenBot={() => openBot(bot)}
       onNewChat={() => openNewChat(bot)}
-      onNewThreadBot={() =>
-        setEditor({
-          mode: "create-thread",
-          parentBotId: bot.id,
-          parentBotName: bot.name,
-        })
-      }
       onTogglePin={() => handleTogglePin(bot)}
       onAutomatedThreads={bot.projectId ? () => setAutomatedDialogProjectId(bot.projectId!) : undefined}
-      onDreamNow={() => handleDreamNow(bot)}
       onEditBot={() => setEditor({ mode: "edit", bot })}
       onSelectThread={handleSelectThread}
     />
@@ -1452,7 +1439,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
                   size="sm"
                   variant={activeAutoTotal > 0 ? "secondary" : "ghost"}
                   className="h-6 gap-1 px-1.5 text-[11px]"
-                  aria-label="Automated threads settings"
+                  aria-label="Bot automated threads"
                   onClick={() => setAutomatedDialogProjectId(projectBots[0]?.projectId ?? "")}
                 >
                   <Icon name="Sparkles" className="size-3" />

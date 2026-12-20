@@ -64,7 +64,7 @@ export function ThreadBotInfoSection({ threadId }: ExperimentalThreadInfoProps) 
                 : info.bot.kind === "thread"
                   ? info.bot.systemRole === "dream"
                     ? "Dream bot"
-                    : "Thread bot"
+                    : "Bot automated thread"
                   : "Project bot"} · {info.bot.id}
             </div>
           </div>

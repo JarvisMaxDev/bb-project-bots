@@ -204,7 +204,7 @@ export function AutomatedThreadsDialog({
     setFeedback(null);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (alsoCreateThread = false) => {
     if (!draft || !projectId) return;
     if (!draft.name.trim()) {
       setFeedback({ tone: "error", text: "Definition name is required." });
@@ -247,8 +247,17 @@ export function AutomatedThreadsDialog({
       };
       const updated = await onSaveDefinition(projectId, cleaned);
       setIsNewCustom(false);
-      await refreshView(projectId, updated.definition.id);
-      setFeedback({ tone: "info", text: `Saved ${updated.definition.name}.` });
+      if (alsoCreateThread) {
+        const created = await onRunNow(projectId, updated.definition.id, "auto_create");
+        await refreshView(projectId, updated.definition.id);
+        setFeedback({
+          tone: created.status === "error" ? "error" : "info",
+          text: created.summary,
+        });
+      } else {
+        await refreshView(projectId, updated.definition.id);
+        setFeedback({ tone: "info", text: `Saved ${updated.definition.name}.` });
+      }
     } catch (cause) {
       setFeedback({ tone: "error", text: cause instanceof Error ? cause.message : String(cause) });
     } finally {
@@ -304,9 +313,9 @@ export function AutomatedThreadsDialog({
         <DialogHeader className="border-b border-border/70 px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
             <div>
-              <DialogTitle className="text-base">Automated Threads</DialogTitle>
+              <DialogTitle className="text-base">Bot automated threads</DialogTitle>
               <DialogDescription className="text-xs">
-                Manage Dream, built-in roles, and custom automated threads per project. Everything defaults OFF.
+                Create and schedule Dream, built-in roles, and custom automated threads per project. Everything defaults OFF.
               </DialogDescription>
             </div>
             {projects.length > 0 && (
@@ -480,9 +489,16 @@ export function AutomatedThreadsDialog({
                           Open thread ↗
                         </Button>
                       ) : selectedItem && !isNewCustom ? (
-                        <span className="rounded-full border border-dashed border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                          No thread yet
-                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 text-[11px]"
+                          disabled={saving || Boolean(runningAction)}
+                          onClick={() => void handleRun("auto_create")}
+                        >
+                          {runningAction === "auto_create" ? "Creating…" : "Create thread"}
+                        </Button>
                       ) : null}
                       <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs font-medium">
                         <input
@@ -897,15 +913,15 @@ export function AutomatedThreadsDialog({
                 Delete
               </Button>
             )}
-            {draft && !isNewCustom && selectedItem && !selectedItem.runtime.threadId && (
+            {draft && isNewCustom && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={saving || Boolean(runningAction)}
-                onClick={() => void handleRun("auto_create")}
+                onClick={() => void handleSave(true)}
               >
-                {runningAction === "auto_create" ? "Creating…" : "Create thread now"}
+                Save & create thread
               </Button>
             )}
             {draft && !isNewCustom && (

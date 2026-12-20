@@ -942,12 +942,14 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
           const project = projects.find((p) => p.id === projectId);
           if (!project) throw new Error(`Project "${projectId}" not found.`);
           const saved = store.saveProjectAutomatedDefinition(projectId, definition);
-          // Immediately sync visibility/model/reasoningLevel onto any live thread for this definition
-          const existingState = store.getAutomatedThreadState(projectId, saved.id);
-          if (existingState.threadId) {
+          const view = await inspectProjectAutomatedThreads(bb, store, project);
+          const item = view.items.find((i) => i.definition.id === saved.id);
+          // Immediately sync visibility/model/reasoningLevel onto any live thread (including pre-existing threads)
+          const liveThreadId = item?.runtime.threadId ?? store.getAutomatedThreadState(projectId, saved.id).threadId;
+          if (liveThreadId) {
             await bb.sdk.threads
               .update({
-                threadId: existingState.threadId,
+                threadId: liveThreadId,
                 visibility: saved.hidden ? "hidden" : "visible",
                 ...(saved.model ? { model: saved.model } : {}),
                 ...(saved.reasoningLevel ? { reasoningLevel: saved.reasoningLevel } : {}),
@@ -955,8 +957,6 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
               .catch(() => {});
           }
           publish();
-          const view = await inspectProjectAutomatedThreads(bb, store, project);
-          const item = view.items.find((i) => i.definition.id === saved.id);
           if (!item) throw new Error("Failed to reload saved automated thread definition.");
           return {
             definition: item.definition,

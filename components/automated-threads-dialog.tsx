@@ -213,11 +213,37 @@ export function AutomatedThreadsDialog({
     setSaving(true);
     setFeedback(null);
     try {
+      const trimmedExport = draft.builtInId === "dream" ? "" : (draft.export?.trim() ?? "");
+      const cleanedSchedule: AutomatedThreadDefinitionDto["schedule"] = {
+        mode: draft.schedule.mode,
+        localTime: draft.schedule.localTime,
+        intervalMinutes: draft.schedule.intervalMinutes,
+        cron: draft.schedule.cron,
+        ...(draft.schedule.timezone?.trim() ? { timezone: draft.schedule.timezone.trim() } : {}),
+      };
       const cleaned: AutomatedThreadDefinitionDto = {
-        ...draft,
+        id: draft.id,
+        ...(draft.builtInId ? { builtInId: draft.builtInId } : {}),
+        isCustom: draft.isCustom,
         name: draft.name.trim(),
         role: draft.role.trim() || draft.name.trim(),
-        export: draft.builtInId === "dream" ? undefined : (draft.export?.trim() || undefined),
+        icon: draft.icon,
+        color: draft.color,
+        enabled: draft.enabled,
+        autoCreate: draft.autoCreate,
+        heartbeat: draft.heartbeat,
+        hidden: draft.hidden,
+        providerId: draft.providerId,
+        model: draft.model,
+        ...(draft.reasoningLevel ? { reasoningLevel: draft.reasoningLevel } : {}),
+        schedule: cleanedSchedule,
+        activity: {
+          minMeaningfulUserTurns: draft.activity.minMeaningfulUserTurns,
+          excludeAutomation: draft.activity.excludeAutomation,
+        },
+        soul: draft.soul,
+        ...(trimmedExport ? { export: trimmedExport } : {}),
+        heartbeatPrompt: draft.heartbeatPrompt,
       };
       const updated = await onSaveDefinition(projectId, cleaned);
       setIsNewCustom(false);
@@ -267,7 +293,7 @@ export function AutomatedThreadsDialog({
   const evalMeta = selectedItem && !isNewCustom ? statusMeta(selectedItem.evaluation) : null;
   const effectiveProviderId = draft?.providerId || view?.defaults.providerId || "claude-code";
   const effectiveModel = draft?.model || view?.defaults.model || "";
-  const hasModelOverride = Boolean(draft?.providerId || draft?.model);
+  const hasModelOverride = Boolean(draft?.providerId || draft?.model || draft?.reasoningLevel);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving && !runningAction) onClose(); }}>
@@ -324,6 +350,7 @@ export function AutomatedThreadsDialog({
                     {builtInItems.map((item) => {
                       const active = !isNewCustom && selectedId === item.definition.id;
                       const meta = statusMeta(item.evaluation);
+                      const hasThread = Boolean(item.runtime.threadId);
                       return (
                         <button
                           key={item.definition.id}
@@ -343,6 +370,14 @@ export function AutomatedThreadsDialog({
                             <SpecialThreadBadgeIcon icon={item.definition.icon} color={item.definition.color} size="sm" />
                           )}
                           <span className="min-w-0 flex-1 truncate">{item.definition.name}</span>
+                          {hasThread && (
+                            <span
+                              className="shrink-0 rounded border border-border/70 bg-background/60 px-1 font-mono text-[9px] text-muted-foreground"
+                              title="Thread exists"
+                            >
+                              thread
+                            </span>
+                          )}
                           <span className={`size-1.5 shrink-0 rounded-full ${meta.dotClass}`} title={meta.label} />
                         </button>
                       );
@@ -372,6 +407,7 @@ export function AutomatedThreadsDialog({
                       {customItems.map((item) => {
                         const active = !isNewCustom && selectedId === item.definition.id;
                         const meta = statusMeta(item.evaluation);
+                        const hasThread = Boolean(item.runtime.threadId);
                         return (
                           <button
                             key={item.definition.id}
@@ -385,6 +421,14 @@ export function AutomatedThreadsDialog({
                           >
                             <SpecialThreadBadgeIcon icon={item.definition.icon} color={item.definition.color} size="sm" />
                             <span className="min-w-0 flex-1 truncate">{item.definition.name}</span>
+                            {hasThread && (
+                              <span
+                                className="shrink-0 rounded border border-border/70 bg-background/60 px-1 font-mono text-[9px] text-muted-foreground"
+                                title="Thread exists"
+                              >
+                                thread
+                              </span>
+                            )}
                             <span className={`size-1.5 shrink-0 rounded-full ${meta.dotClass}`} title={meta.label} />
                           </button>
                         );
@@ -421,15 +465,35 @@ export function AutomatedThreadsDialog({
                         </div>
                       </div>
                     </div>
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs font-medium">
-                      <input
-                        type="checkbox"
-                        checked={draft.enabled}
-                        onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                        className="size-3.5 rounded border-input accent-primary"
-                      />
-                      <span>{draft.enabled ? "Enabled" : "Off"}</span>
-                    </label>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {selectedItem && !isNewCustom && selectedItem.runtime.threadId && onOpenThread ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 text-[11px]"
+                          onClick={() => {
+                            onOpenThread(selectedItem.runtime.threadId!);
+                            onClose();
+                          }}
+                        >
+                          Open thread ↗
+                        </Button>
+                      ) : selectedItem && !isNewCustom ? (
+                        <span className="rounded-full border border-dashed border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          No thread yet
+                        </span>
+                      ) : null}
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs font-medium">
+                        <input
+                          type="checkbox"
+                          checked={draft.enabled}
+                          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                          className="size-3.5 rounded border-input accent-primary"
+                        />
+                        <span>{draft.enabled ? "Enabled" : "Off"}</span>
+                      </label>
+                    </div>
                   </div>
 
                   {/* Live Status / Next Run / Skip Reason banner */}

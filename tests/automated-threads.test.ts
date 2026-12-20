@@ -665,4 +665,74 @@ describe("migration, persistence, and OFF-by-default guarantees", () => {
     expect(store.getAutomatedThreadState(projA.id, "dream").lastSuccessAt).toBe(1700000000000);
     expect(store.getAutomatedThreadState(projB.id, "dream").lastSuccessAt).toBe(1700000000000);
   });
+
+  it("defaults Dream to enabled (heartbeat on, autoCreate off) when a live Dream thread already exists, and respects explicit disable", async () => {
+    const dir = makeTempDir();
+    const repoPath = join(dir, "repo-existing-dream");
+    mkdirSync(repoPath, { recursive: true });
+    const personal: Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["get"]>> = {
+      id: "proj_personal",
+      name: "Personal",
+      kind: "personal",
+      gitRemoteUrl: null,
+      createdAt: 1,
+      updatedAt: 1,
+      sources: [],
+    };
+    const proj: Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["get"]>> = {
+      id: "proj_with_dream",
+      name: "WithDream",
+      kind: "standard",
+      gitRemoteUrl: null,
+      createdAt: 1,
+      updatedAt: 1,
+      sources: [{ id: "src_d", projectId: "proj_with_dream", hostId: "h1", path: repoPath, type: "local_path", isDefault: true, createdAt: 1, updatedAt: 1 }],
+    };
+    const liveDream = makeThreadResponse({
+      id: "thr_existing_dream",
+      projectId: "proj_personal",
+      title: "🌙 Dream · WithDream",
+      status: "idle",
+    });
+
+    const store = createBotStore(dir);
+    const { bot } = store.ensureProjectBot(proj);
+    store.upsertDreamBot({ rootBotId: bot.id, rootName: bot.name, threadId: liveDream.id });
+
+    const host = createFakePluginHost({
+      pluginId: "bb-project-bots",
+      agentSkillIds: ["project-bots", "inbox"],
+      sdk: {
+        projects: {
+          list: async (args) => (args?.includePersonal ? [proj, personal] : [proj]),
+          get: async ({ projectId }) => (projectId === proj.id ? proj : personal),
+        },
+        hosts: { list: async () => [] },
+        threads: {
+          list: async () => [liveDream],
+          get: async () => liveDream,
+          conversationOutline: async () => ({ items: [], maxSeq: 0 }),
+          update: vi.fn(async () => ({ ok: true as const })),
+        },
+      },
+    });
+    await createProjectBotsServer({ rootDir: dir })(host.bb);
+
+    // Existing live Dream thread with no explicit override -> enabled=true, heartbeat=true, autoCreate=false
+    const view1 = (await host.harness.behavior.callRpc("automated_threads_get", { projectId: proj.id })) as any;
+    const dream1 = view1.items.find((i: any) => i.definition.id === "dream");
+    expect(dream1.runtime.threadId).toBe(liveDream.id);
+    expect(dream1.definition.enabled).toBe(true);
+    expect(dream1.definition.heartbeat).toBe(true);
+    expect(dream1.definition.autoCreate).toBe(false);
+
+    // Explicitly disabling it persists enabled=false and omits undefined keys
+    const { export: _drop, ...dreamWithoutExport } = dream1.definition;
+    const saved = (await host.harness.behavior.callRpc("automated_threads_save", {
+      projectId: proj.id,
+      definition: { ...dreamWithoutExport, enabled: false },
+    })) as any;
+    expect(saved.definition.enabled).toBe(false);
+    expect("export" in saved.definition).toBe(false);
+  });
 });

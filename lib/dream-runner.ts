@@ -603,10 +603,19 @@ export async function inspectProjectAutomatedThreads(
   const defs = store.getProjectAutomatedDefinitions(project.id);
   const items: AutomatedThreadProjectItemView[] = [];
 
-  for (const def of defs) {
-    const rawRuntime = store.getAutomatedThreadState(project.id, def.id);
-    const liveThreadId = await resolveExistingAutomatedThreadId(bb, store, project, projBot, def, rawRuntime);
-    const runtime = hydrateRuntimeWithLegacyDream(store, projBot, def, rawRuntime, liveThreadId);
+  for (const rawDef of defs) {
+    const rawRuntime = store.getAutomatedThreadState(project.id, rawDef.id);
+    const liveThreadId = await resolveExistingAutomatedThreadId(bb, store, project, projBot, rawDef, rawRuntime);
+    const runtime = hydrateRuntimeWithLegacyDream(store, projBot, rawDef, rawRuntime, liveThreadId);
+
+    // If a project already has a live Dream thread and no explicit per-project override
+    // has been saved yet, reflect it as enabled (nightly heartbeat, autoCreate still OFF).
+    const def: AutomatedThreadDefinition =
+      rawDef.builtInId === "dream" &&
+      Boolean(liveThreadId) &&
+      !store.hasExplicitAutomatedDefinition(project.id, rawDef.id)
+        ? { ...rawDef, enabled: true, heartbeat: true, autoCreate: false }
+        : rawDef;
 
     let meaningfulUserTurns = 0;
     if (def.enabled && def.heartbeat) {
@@ -742,18 +751,24 @@ export async function runAutomatedThreadAction(
 ): Promise<{ status: "completed" | "skipped" | "error"; threadId: string | null; summary: string }> {
   const now = options?.now ?? Date.now();
   const defs = store.getProjectAutomatedDefinitions(project.id);
-  const def = defs.find((d) => d.id === definitionId);
-  if (!def) {
+  const rawDef = defs.find((d) => d.id === definitionId);
+  if (!rawDef) {
     return { status: "error", threadId: null, summary: `Automated thread definition "${definitionId}" not found.` };
   }
 
   const { bot: projBot } = store.ensureProjectBot(project);
   const dreamConfig = store.getDreamConfig();
+  const rawRuntime = store.getAutomatedThreadState(project.id, rawDef.id);
+  const liveThreadId = await resolveExistingAutomatedThreadId(bb, store, project, projBot, rawDef, rawRuntime);
+  const runtime = hydrateRuntimeWithLegacyDream(store, projBot, rawDef, rawRuntime, liveThreadId);
+  const def: AutomatedThreadDefinition =
+    rawDef.builtInId === "dream" &&
+    Boolean(liveThreadId) &&
+    !store.hasExplicitAutomatedDefinition(project.id, rawDef.id)
+      ? { ...rawDef, enabled: true, heartbeat: true, autoCreate: false }
+      : rawDef;
   const providerId = def.providerId || dreamConfig.providerId;
   const model = def.model || dreamConfig.model;
-  const rawRuntime = store.getAutomatedThreadState(project.id, def.id);
-  const liveThreadId = await resolveExistingAutomatedThreadId(bb, store, project, projBot, def, rawRuntime);
-  const runtime = hydrateRuntimeWithLegacyDream(store, projBot, def, rawRuntime, liveThreadId);
 
   if (action === "auto_create") {
     if (liveThreadId) {
@@ -965,11 +980,10 @@ export async function runAutomatedThreadsSweep(
 
   for (const project of projects) {
     if (executed >= maxRuns) break;
-    const defs = store.getProjectAutomatedDefinitions(project.id);
-    const enabledDefs = defs.filter((d) => d.enabled && (d.autoCreate || d.heartbeat));
-    if (enabledDefs.length === 0) continue;
-
     const inspected = await inspectProjectAutomatedThreads(bb, store, project, now);
+    if (!inspected.items.some((i) => i.definition.enabled && (i.definition.autoCreate || i.definition.heartbeat))) {
+      continue;
+    }
     for (const item of inspected.items) {
       if (executed >= maxRuns) break;
       const { definition: def, evaluation } = item;

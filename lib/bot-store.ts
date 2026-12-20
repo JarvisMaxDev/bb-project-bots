@@ -1361,6 +1361,10 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
 
   // --- Per-Project Automated Thread Definitions & Runtime State ---
 
+  function hasExplicitAutomatedDefinition(projectId: string, definitionId: string): boolean {
+    return Boolean(loadState().automatedThreads[projectId]?.some((d) => d.id === definitionId));
+  }
+
   function getProjectAutomatedDefinitions(projectId: string): AutomatedThreadDefinition[] {
     const stored = loadState().automatedThreads[projectId];
     return mergeProjectAutomatedDefinitions(stored);
@@ -1372,9 +1376,10 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
   ): AutomatedThreadDefinition {
     const parsed = automatedThreadDefinitionSchema.parse(definition);
     const builtInId = isBuiltInAutomatedThreadId(parsed.id) ? parsed.id : undefined;
+    const { builtInId: _dropBuiltIn, ...restParsed } = parsed;
     const normalized: AutomatedThreadDefinition = {
-      ...parsed,
-      builtInId,
+      ...restParsed,
+      ...(builtInId ? { builtInId } : {}),
       isCustom: !builtInId,
     };
     const state = loadState();
@@ -1652,6 +1657,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     registerDreamSession,
     getDreamSession,
     clearDreamSession,
+    hasExplicitAutomatedDefinition,
     getProjectAutomatedDefinitions,
     saveProjectAutomatedDefinition,
     deleteProjectAutomatedDefinition,

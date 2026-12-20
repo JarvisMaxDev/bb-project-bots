@@ -17,8 +17,8 @@ export const MEMORY_TRUST_POLICY = [
 ].join("\n");
 
 export const MEMORY_TOOL_GUIDANCE = [
-  "Use `update_memory_state` to manage your persistent markdown bot file.",
-  "Actions: `fact` (## Facts), `lesson` (## Lessons), `preference` (## Preferences), `add` (chosen section), `append` (freeform notes), `forget` (remove entry), `replace` (condense/reorganize), and `read`.",
+  "Use `update_memory_state` to manage your persistent markdown bot file and metadata.",
+  "Actions: `fact` (## Facts), `lesson` (## Lessons), `preference` (## Preferences), `add` (chosen section), `append` (freeform notes), `forget` (remove entry), `replace` (condense/reorganize), `set_github_project` (set or clear associated GitHub Project URL/ref), and `read`.",
   "New bullets are tagged with `[YYYY-MM-DD | confidence]` (`high`, `medium`, or `low`). Trust instructions > ground-truth code > memory; fix stale entries immediately when you spot drift.",
 ].join("\n");
 
@@ -132,6 +132,7 @@ export function buildBotInstructions(
       options?.parentBot ? `Parent: ${options.parentBot.name} (${options.parentBot.id})` : null,
       bot.threadId ? `Thread ID: ${bot.threadId}` : null,
       bot.projectPath ? `Project path: ${bot.projectPath}` : null,
+      bot.githubProject ? `GitHub Project: ${bot.githubProject}` : null,
       "",
       "## Identity (SOUL)",
       bot.soul.trim() || "(none)",
@@ -155,6 +156,7 @@ export function buildBotInstructions(
       `Bot ID: ${bot.id}`,
       bot.role ? `Role: ${bot.role}` : null,
       bot.projectPath ? `Project path: ${bot.projectPath}` : null,
+      bot.githubProject ? `GitHub Project: ${bot.githubProject}` : null,
       "",
       "## Identity (SOUL)",
       bot.soul.trim() || "(none)",
@@ -180,7 +182,7 @@ export function buildBotInstructions(
       ? [
           "## Child Project Bots",
           ...options.childProjects.map(
-            (c) => `- **${c.name}** (\`${c.id}\`${c.projectPath ? `, ${c.projectPath}` : ""})`,
+            (c) => `- **${c.name}** (\`${c.id}\`${c.projectPath ? `, ${c.projectPath}` : ""}${c.githubProject ? `, GitHub Project: ${c.githubProject}` : ""})`,
           ),
         ].join("\n")
       : null;
@@ -189,6 +191,7 @@ export function buildBotInstructions(
     `# Coordinator Bot: ${bot.name}`,
     `Bot ID: ${bot.id}`,
     bot.role ? `Role: ${bot.role}` : null,
+    bot.githubProject ? `GitHub Project: ${bot.githubProject}` : null,
     "",
     COORDINATOR_GUIDANCE,
     ...(childrenBlock ? ["", childrenBlock] : []),

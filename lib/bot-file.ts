@@ -36,6 +36,7 @@ export type BotFrontmatter = {
   soul: string;
   projectId?: string;
   projectPath?: string;
+  githubProject?: string;
   createdAt: number;
   updatedAt: number;
 };
@@ -191,6 +192,7 @@ export function serializeBotMarkdown(fm: BotFrontmatter, body: string): string {
     ["threadId", fm.threadId],
     ["projectId", fm.projectId],
     ["projectPath", fm.projectPath],
+    ["githubProject", fm.githubProject],
     ["name", fm.name],
     ["role", fm.role],
     ["childThreads", fm.childThreads],

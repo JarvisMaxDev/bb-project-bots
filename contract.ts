@@ -50,6 +50,7 @@ export const botRecordSchema = z.object({
   projectId: id.optional(),
   projectPath: z.string().optional(),
   projectHostId: id.optional(),
+  githubProject: z.string().max(300).optional(),
   fileHash: z.string().optional(),
   materialized: z.boolean(),
   createdAt: z.number(),
@@ -64,10 +65,10 @@ export const hostSchema = z.object({
 }).strict();
 
 export const memoryToolSchema = z.object({
-  action: z.enum(["read", "add", "append", "fact", "lesson", "preference", "forget", "replace"])
-    .describe("Operation to perform on the bot's markdown memory file."),
+  action: z.enum(["read", "add", "append", "fact", "lesson", "preference", "forget", "replace", "set_github_project"])
+    .describe("Operation to perform on the bot's markdown memory file or metadata (use set_github_project to set/clear associated GitHub Project)."),
   text: z.string().max(12000).nullish()
-    .describe("Memory entry or text body. Required for all actions except read."),
+    .describe("Memory entry, text body, or GitHub Project URL/identifier for set_github_project (empty/null clears). Required for all actions except read and set_github_project."),
   section: z.enum(["facts", "lessons", "preferences", "notes"]).nullish()
     .describe("Optional section when using action='add' (defaults to 'notes')."),
   confidence: z.enum(["high", "medium", "low"]).nullish()
@@ -432,6 +433,7 @@ export const rpcContract = defineRpcContract({
       childThreads: z.boolean().optional(),
       dream: z.enum(["on", "off"]).optional(),
       export: z.string().max(4000).optional(),
+      githubProject: z.string().trim().max(300).optional(),
     }).strict(),
     output: botRecordSchema,
   },
@@ -448,6 +450,7 @@ export const rpcContract = defineRpcContract({
       childThreads: z.boolean().optional(),
       dream: z.enum(["on", "off"]).optional(),
       export: z.string().max(4000).optional(),
+      githubProject: z.string().trim().max(300).optional(),
     }).strict(),
     output: z.object({
       bot: botRecordSchema,
@@ -469,6 +472,7 @@ export const rpcContract = defineRpcContract({
       dream: z.enum(["on", "off"]).optional(),
       export: z.string().max(4000).nullable().optional(),
       icon: z.enum(SPECIAL_THREAD_ICON_IDS).nullable().optional(),
+      githubProject: z.string().trim().max(300).nullable().optional(),
     }).strict(),
     output: botRecordSchema,
   },

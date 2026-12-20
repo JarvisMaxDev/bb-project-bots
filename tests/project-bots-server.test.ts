@@ -891,4 +891,49 @@ describe("bb-project-bots server", () => {
     const afterUnarch = (await host.harness.behavior.callRpc("sidebar_state", null)) as { threadBots: BotRecordDto[] };
     expect(afterUnarch.threadBots.find((b) => b.id === rev.bot.id)).toBeDefined();
   });
+
+  it("lets bots and users set/clear optional githubProject metadata and injects it into instructions and list_bots", async () => {
+    const { alpha, threads, host } = await setup();
+    threads.set("thr_gh_1", makeThreadResponse({ id: "thr_gh_1", projectId: alpha.id }));
+
+    // Bot sets its own githubProject via update_memory_state
+    const setRes = JSON.parse(
+      String(
+        await host.harness.behavior.callAgentTool(
+          "update_memory_state",
+          { action: "set_github_project", text: "https://github.com/orgs/acme/projects/12" },
+          { threadId: "thr_gh_1", projectId: alpha.id },
+        ),
+      ),
+    ) as { githubProject: string | null; changed: boolean };
+    expect(setRes.changed).toBe(true);
+    expect(setRes.githubProject).toBe("https://github.com/orgs/acme/projects/12");
+
+    // Injected into agent instructions
+    const cfg = await host.harness.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        thread: { id: "thr_gh_1" },
+        project: { id: alpha.id, kind: "standard", name: alpha.name },
+      }),
+    );
+    expect(cfg.instructions).toContain("GitHub Project: https://github.com/orgs/acme/projects/12");
+
+    // Exposed in list_bots
+    const listed = JSON.parse(
+      String(await host.harness.behavior.callAgentTool("list_bots", {}, { threadId: "thr_gh_1", projectId: alpha.id })),
+    ) as { bots: Array<{ name: string; githubProject: string | null }> };
+    expect(listed.bots.find((b) => b.name === "Alpha App")?.githubProject).toBe("https://github.com/orgs/acme/projects/12");
+
+    // Bot clears its own githubProject
+    const clearRes = JSON.parse(
+      String(
+        await host.harness.behavior.callAgentTool(
+          "update_memory_state",
+          { action: "set_github_project", text: "" },
+          { threadId: "thr_gh_1", projectId: alpha.id },
+        ),
+      ),
+    ) as { githubProject: string | null };
+    expect(clearRes.githubProject).toBeNull();
+  });
 });

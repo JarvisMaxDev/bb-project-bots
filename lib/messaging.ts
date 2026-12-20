@@ -14,6 +14,7 @@ export type ListedBot = {
   threadId: string | null;
   projectId: string | null;
   projectPath: string | null;
+  githubProject: string | null;
   materialized: boolean;
   status: "working" | "waiting" | "idle";
   defaultThreadId: string | null;
@@ -234,6 +235,7 @@ export async function listAllBots(bb: BbPluginApi, store: BotStore): Promise<Lis
       threadId: bot.threadId ?? null,
       projectId: bot.projectId ?? null,
       projectPath: bot.projectPath ?? null,
+      githubProject: bot.githubProject ?? null,
       materialized: bot.materialized,
       status,
       defaultThreadId,

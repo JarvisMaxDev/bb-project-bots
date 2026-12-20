@@ -80,6 +80,26 @@ export function ThreadBotInfoSection({ threadId }: ExperimentalThreadInfoProps) 
       <div className="font-mono text-[10px] text-muted-foreground truncate" title={info.bot.filePath}>
         {info.bot.filePath}
       </div>
+      {info.bot.githubProject ? (
+        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <span className="shrink-0 font-medium text-foreground/80">GitHub Project:</span>
+          {/^https?:\/\//i.test(info.bot.githubProject) ? (
+            <a
+              href={info.bot.githubProject}
+              target="_blank"
+              rel="noreferrer"
+              className="truncate font-mono text-[10.5px] text-primary hover:underline"
+              title={info.bot.githubProject}
+            >
+              {info.bot.githubProject}
+            </a>
+          ) : (
+            <span className="truncate font-mono text-[10.5px]" title={info.bot.githubProject}>
+              {info.bot.githubProject}
+            </span>
+          )}
+        </div>
+      ) : null}
       {info.tools.length ? (
         <div className="flex flex-wrap gap-1">
           {info.tools.map((tool) => (

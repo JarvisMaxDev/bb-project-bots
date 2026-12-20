@@ -285,7 +285,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
     bb.agents.registerTool({
       name: "update_memory_state",
       description:
-        "Read or update this bot's persistent markdown memory file. Supports actions: read, add, append, fact, lesson, preference, forget, replace.",
+        "Read or update this bot's persistent markdown memory file or associated GitHub Project metadata. Supports actions: read, add, append, fact, lesson, preference, forget, replace, set_github_project.",
       instructions: MEMORY_TOOL_GUIDANCE,
       parameters: memoryToolSchema,
       execute: async (input, ctx) => {
@@ -313,6 +313,29 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
           );
         }
         return serial(target.bot.id, async () => {
+          if (input.action === "set_github_project") {
+            const nextGithubProject = input.text?.trim() || null;
+            if (nextGithubProject && nextGithubProject.length > 300) {
+              throw new Error("GitHub Project metadata must be at most 300 characters.");
+            }
+            const updated =
+              target.kind === "project"
+                ? store.updateProjectBot(target.project, { githubProject: nextGithubProject })
+                : target.kind === "thread"
+                  ? store.updateThreadBot(target.bot.id, { githubProject: nextGithubProject })
+                  : store.updateCoordinatorBot(target.bot.id, { githubProject: nextGithubProject });
+            publish();
+            return JSON.stringify({
+              botId: updated.id,
+              kind: updated.kind,
+              filePath: updated.filePath,
+              githubProject: updated.githubProject ?? null,
+              changed: true,
+              summary: nextGithubProject
+                ? `Set GitHub Project to ${nextGithubProject}.`
+                : "Cleared GitHub Project.",
+            });
+          }
           const op = {
             action: input.action,
             text: input.text ?? undefined,
@@ -782,6 +805,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
             export: input.export,
             projectId: matchedProject.id,
             projectPath: parentBot.projectPath,
+            githubProject: input.githubProject,
           });
           store.rememberViewed(parentBot.id, threadId);
           publish();
@@ -800,6 +824,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
               childThreads: input.childThreads,
               dream: input.dream,
               export: input.export,
+              githubProject: input.githubProject,
             });
             publish();
             return updated;
@@ -815,6 +840,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
               dream: input.dream,
               export: input.export,
               icon: input.icon,
+              githubProject: input.githubProject,
             });
             publish();
             return updated;
@@ -839,6 +865,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
             childThreads: input.childThreads,
             dream: input.dream,
             export: input.export,
+            githubProject: input.githubProject,
           });
           publish();
           return updated;

@@ -883,37 +883,8 @@ function BotGroupRow({
                         ))}
                       </ul>
                     ) : null}
-                    {settledRoots.length > 0 ? (
-                      <div className={conversationRoots.length > 0 ? "mt-1" : ""}>
-                        <button
-                          type="button"
-                          className="ml-[30px] flex items-center gap-1 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                          onClick={() => setShowSettledThreads((v) => !v)}
-                        >
-                          <span>{settledRoots.length} settled</span>
-                          <span>{showSettledThreads ? "▾" : "▸"}</span>
-                        </button>
-                        {showSettledThreads ? (
-                          <ul className="mt-0.5 space-y-0.5">
-                            {settledRoots.map((thread) => (
-                              <ThreadTreeItem
-                                key={thread.id}
-                                thread={thread}
-                                childrenByParent={childrenByParent}
-                                activeThreadId={activeThreadId}
-                                activeAncestors={activeAncestors}
-                                showHostPill={spansMultipleHosts}
-                                settled={true}
-                                onToggleThreadSettle={onToggleThreadSettle}
-                                onSelect={onSelectThread}
-                              />
-                            ))}
-                          </ul>
-                        ) : null}
-                      </div>
-                    ) : null}
                     {automatedRoots.length > 0 ? (
-                      <div className={conversationRoots.length > 0 || settledRoots.length > 0 ? "mt-1.5" : ""}>
+                      <div className={conversationRoots.length > 0 ? "mt-1.5" : ""}>
                         <div className="ml-[28px] mr-1 flex items-center justify-between gap-1">
                           <button
                             type="button"
@@ -971,6 +942,38 @@ function BotGroupRow({
                                 onPromoteThreadBot={bot.kind === "project" ? onPromoteThreadBot : undefined}
                                 onEditThreadBot={onEditThreadBot}
                                 onDemoteThreadBot={onDemoteThreadBot}
+                                onToggleThreadSettle={onToggleThreadSettle}
+                                onSelect={onSelectThread}
+                              />
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {settledRoots.length > 0 ? (
+                      <div className={conversationRoots.length > 0 || automatedRoots.length > 0 ? "mt-1.5" : ""}>
+                        <div className="ml-[28px] mr-1 flex items-center justify-between gap-1">
+                          <button
+                            type="button"
+                            aria-expanded={showSettledThreads}
+                            className="flex items-center gap-1 rounded px-1 py-0.5 text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground/65 hover:bg-accent/40 hover:text-muted-foreground"
+                            onClick={() => setShowSettledThreads((v) => !v)}
+                          >
+                            <span>Settled ({settledRoots.length})</span>
+                            <span>{showSettledThreads ? "▾" : "▸"}</span>
+                          </button>
+                        </div>
+                        {showSettledThreads ? (
+                          <ul className="mt-0.5 space-y-0.5">
+                            {settledRoots.map((thread) => (
+                              <ThreadTreeItem
+                                key={thread.id}
+                                thread={thread}
+                                childrenByParent={childrenByParent}
+                                activeThreadId={activeThreadId}
+                                activeAncestors={activeAncestors}
+                                showHostPill={spansMultipleHosts}
+                                settled={true}
                                 onToggleThreadSettle={onToggleThreadSettle}
                                 onSelect={onSelectThread}
                               />

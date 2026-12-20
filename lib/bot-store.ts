@@ -79,6 +79,7 @@ export type BotRecord = {
   projectId?: string;
   projectPath?: string;
   projectHostId?: string;
+  githubProject?: string;
   fileHash?: string;
   materialized: boolean;
   createdAt: number;
@@ -460,6 +461,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const fm = parsed.frontmatter;
     const parentId = cleanOptionalText(fm.parentId);
     const exportText = cleanOptionalText(fm.export);
+    const githubProject = cleanOptionalText(fm.githubProject);
     return {
       id: typeof fm.id === "string" && fm.id ? fm.id : defaultId,
       kind: "project",
@@ -469,6 +471,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       childThreads: typeof fm.childThreads === "boolean" ? fm.childThreads : true,
       dream: fm.dream === "on" ? "on" : "off",
       ...(exportText ? { export: exportText } : {}),
+      ...(githubProject ? { githubProject } : {}),
       avatar: buildAvatar(fm, fallbackAvatar),
       soul: typeof fm.soul === "string" ? fm.soul : defaultProjectSoul(project.name),
       memory: parsed.body || DEFAULT_MEMORY_TEMPLATE,
@@ -508,6 +511,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       childThreads?: boolean;
       dream?: BotDreamMode;
       export?: string | null;
+      githubProject?: string | null;
     },
   ): BotRecord {
     const { bot } = ensureProjectBot(project);
@@ -524,11 +528,18 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
         : patch.export !== undefined
           ? cleanOptionalText(patch.export)
           : bot.export;
+    const nextGithubProject =
+      patch.githubProject === null
+        ? undefined
+        : patch.githubProject !== undefined
+          ? cleanOptionalText(patch.githubProject)
+          : bot.githubProject;
     const nextFm: BotFrontmatter = {
       id: bot.id,
       kind: "project",
       projectId: project.id,
       projectPath: bot.projectPath,
+      ...(nextGithubProject ? { githubProject: nextGithubProject } : {}),
       name: patch.name !== undefined ? patch.name.trim() || bot.name : bot.name,
       role: patch.role !== undefined ? patch.role.trim() : bot.role,
       ...(nextParentId ? { parentId: nextParentId } : {}),
@@ -569,6 +580,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const name = typeof fm.name === "string" && fm.name.trim() ? fm.name.trim() : botId;
     const role = typeof fm.role === "string" ? fm.role : "Coordinator";
     const exportText = cleanOptionalText(fm.export);
+    const githubProject = cleanOptionalText(fm.githubProject);
     return {
       id: typeof fm.id === "string" && fm.id ? fm.id : botId,
       kind: "coordinator",
@@ -577,6 +589,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       childThreads: typeof fm.childThreads === "boolean" ? fm.childThreads : true,
       dream: fm.dream === "on" ? "on" : "off",
       ...(exportText ? { export: exportText } : {}),
+      ...(githubProject ? { githubProject } : {}),
       avatar: buildAvatar(fm, fallbackAvatar),
       soul: typeof fm.soul === "string" ? fm.soul : defaultCoordinatorSoul(name, role),
       memory: parsed.body || DEFAULT_MEMORY_TEMPLATE,
@@ -616,6 +629,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     childThreads?: boolean;
     dream?: BotDreamMode;
     export?: string;
+    githubProject?: string;
   }): BotRecord {
     ensureDirs();
     const id = `bot_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
@@ -625,6 +639,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const name = input.name.trim();
     const role = input.role.trim();
     const exportText = cleanOptionalText(input.export);
+    const githubProject = cleanOptionalText(input.githubProject);
     const fm: BotFrontmatter = {
       id,
       kind: "coordinator",
@@ -633,6 +648,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       childThreads: input.childThreads ?? true,
       dream: input.dream ?? "off",
       ...(exportText ? { export: exportText } : {}),
+      ...(githubProject ? { githubProject } : {}),
       color: input.avatar.color,
       shape: input.avatar.shape,
       expression: input.avatar.expression,
@@ -657,6 +673,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       childThreads?: boolean;
       dream?: BotDreamMode;
       export?: string | null;
+      githubProject?: string | null;
     },
   ): BotRecord {
     const existing = readCoordinatorBot(botId);
@@ -668,6 +685,12 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
         : patch.export !== undefined
           ? cleanOptionalText(patch.export)
           : existing.export;
+    const nextGithubProject =
+      patch.githubProject === null
+        ? undefined
+        : patch.githubProject !== undefined
+          ? cleanOptionalText(patch.githubProject)
+          : existing.githubProject;
     const nextFm: BotFrontmatter = {
       id: existing.id,
       kind: "coordinator",
@@ -676,6 +699,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       childThreads: patch.childThreads !== undefined ? patch.childThreads : (existing.childThreads ?? true),
       dream: patch.dream !== undefined ? patch.dream : (existing.dream ?? "off"),
       ...(nextExport ? { export: nextExport } : {}),
+      ...(nextGithubProject ? { githubProject: nextGithubProject } : {}),
       color: patch.avatar?.color ?? existing.avatar.color,
       shape: patch.avatar?.shape ?? existing.avatar.shape,
       expression: patch.avatar?.expression ?? existing.avatar.expression,
@@ -773,6 +797,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const parentId = cleanOptionalText(fm.parentId);
     const threadId = cleanOptionalText(fm.threadId);
     const exportText = isDream ? undefined : cleanOptionalText(fm.export);
+    const githubProject = cleanOptionalText(fm.githubProject);
     return {
       id: typeof fm.id === "string" && fm.id ? fm.id : botId,
       kind: "thread",
@@ -783,6 +808,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       childThreads: typeof fm.childThreads === "boolean" ? fm.childThreads : defaultChildThreadsForKind("thread"),
       dream: isDream ? "off" : fm.dream === "on" ? "on" : "off",
       ...(exportText ? { export: exportText } : {}),
+      ...(githubProject ? { githubProject } : {}),
       ...(isDream ? { systemRole: "dream" as const } : {}),
       ...(fm.archived === true ? { archived: true } : {}),
       ...(isValidIcon(fm.icon) ? { icon: fm.icon } : {}),
@@ -850,6 +876,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     export?: string;
     projectId?: string;
     projectPath?: string;
+    githubProject?: string;
   }): BotRecord {
     ensureDirs();
     const trimmedName = input.name.trim();
@@ -871,6 +898,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const now = Date.now();
     const avatar = input.avatar ?? deterministicAvatar(input.threadId);
     const exportText = cleanOptionalText(input.export);
+    const githubProject = cleanOptionalText(input.githubProject);
     const fm: BotFrontmatter = {
       id,
       kind: "thread",
@@ -878,6 +906,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       threadId: input.threadId,
       ...(input.projectId ? { projectId: input.projectId } : {}),
       ...(input.projectPath ? { projectPath: input.projectPath } : {}),
+      ...(githubProject ? { githubProject } : {}),
       name: trimmedName,
       role: trimmedRole,
       childThreads: input.childThreads ?? false,
@@ -952,6 +981,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       icon?: ThreadBotIconId | null;
       archived?: boolean;
       threadId?: string;
+      githubProject?: string | null;
     },
   ): BotRecord {
     const existing = readThreadBot(botId);
@@ -983,6 +1013,12 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const nextIcon =
       patch.icon === null ? undefined : patch.icon !== undefined ? patch.icon : existing.icon;
     const nextArchived = patch.archived !== undefined ? patch.archived : existing.archived;
+    const nextGithubProject =
+      patch.githubProject === null
+        ? undefined
+        : patch.githubProject !== undefined
+          ? cleanOptionalText(patch.githubProject)
+          : existing.githubProject;
     const nextFm: BotFrontmatter = {
       id: existing.id,
       kind: "thread",
@@ -990,6 +1026,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
       ...(patch.threadId ?? existing.threadId ? { threadId: patch.threadId ?? existing.threadId } : {}),
       ...(existing.projectId ? { projectId: existing.projectId } : {}),
       ...(existing.projectPath ? { projectPath: existing.projectPath } : {}),
+      ...(nextGithubProject ? { githubProject: nextGithubProject } : {}),
       name: nextName,
       role: nextRole,
       childThreads: isDream ? false : (patch.childThreads !== undefined ? patch.childThreads : (existing.childThreads ?? false)),

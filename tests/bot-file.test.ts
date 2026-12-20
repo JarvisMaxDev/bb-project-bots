@@ -29,6 +29,7 @@ describe("bot-file frontmatter and memory operations", () => {
       threadId: "thr_abc123",
       projectId: "proj_1",
       projectPath: "/work/alpha",
+      githubProject: "https://github.com/orgs/acme/projects/12",
       name: "Lander",
       role: "Lander",
       childThreads: false,

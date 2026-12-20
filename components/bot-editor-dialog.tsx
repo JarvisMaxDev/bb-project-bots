@@ -44,6 +44,7 @@ export function BotEditorDialog({
     childThreads: boolean;
     dream: "on" | "off";
     export?: string;
+    githubProject?: string;
   }) => Promise<void>;
   onCreateThreadBot: (input: {
     parentId: string;
@@ -57,6 +58,7 @@ export function BotEditorDialog({
     childThreads: boolean;
     dream: "on" | "off";
     export?: string;
+    githubProject?: string;
   }) => Promise<void>;
   onUpdateBot: (input: {
     kind: BotKindDto;
@@ -72,6 +74,7 @@ export function BotEditorDialog({
     dream: "on" | "off";
     export: string | null;
     icon?: ThreadBotIconId | null;
+    githubProject?: string | null;
   }) => Promise<void>;
   onDeleteBot: (botId: string) => Promise<void>;
 }) {
@@ -105,6 +108,7 @@ export function BotEditorDialog({
     isDreamBot ? "off" : (initialBot?.dream ?? "off"),
   );
   const [exportText, setExportText] = useState<string>(initialBot?.export ?? "");
+  const [githubProject, setGithubProject] = useState<string>(initialBot?.githubProject ?? "");
   const [soul, setSoul] = useState(initialBot?.soul ?? "");
   const [memory, setMemory] = useState(
     initialBot?.memory ?? "## Facts\n\n## Lessons\n\n## Preferences\n",
@@ -131,6 +135,7 @@ export function BotEditorDialog({
     setSaving(true);
     setError(null);
     const trimmedExport = exportText.trim();
+    const trimmedGithubProject = githubProject.trim();
     try {
       if (isCreateCoordinator) {
         await onCreateCoordinator({
@@ -142,6 +147,7 @@ export function BotEditorDialog({
           childThreads,
           dream,
           ...(trimmedExport ? { export: trimmedExport } : {}),
+          ...(trimmedGithubProject ? { githubProject: trimmedGithubProject } : {}),
         });
       } else if (isCreateThread) {
         await onCreateThreadBot({
@@ -156,6 +162,7 @@ export function BotEditorDialog({
           childThreads,
           dream,
           ...(trimmedExport ? { export: trimmedExport } : {}),
+          ...(trimmedGithubProject ? { githubProject: trimmedGithubProject } : {}),
         });
       } else if (initialBot) {
         await onUpdateBot({
@@ -172,6 +179,7 @@ export function BotEditorDialog({
           dream: isDreamBot ? "off" : dream,
           export: isDreamBot ? null : (trimmedExport || null),
           ...(initialBot.kind === "thread" ? { icon: icon ?? null } : {}),
+          githubProject: isDreamBot ? null : (trimmedGithubProject || null),
         });
       }
       onClose();
@@ -315,6 +323,34 @@ export function BotEditorDialog({
                       </option>
                     ))}
                   </select>
+                </div>
+              ) : null}
+
+              {!isDreamBot ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-muted-foreground" htmlFor="pb-github-project">
+                      GitHub Project (optional)
+                    </label>
+                    {/^https?:\/\//i.test(githubProject.trim()) ? (
+                      <a
+                        href={githubProject.trim()}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-primary hover:underline"
+                      >
+                        Open ↗
+                      </a>
+                    ) : null}
+                  </div>
+                  <Input
+                    id="pb-github-project"
+                    value={githubProject}
+                    onChange={(e) => setGithubProject(e.target.value)}
+                    placeholder="e.g. https://github.com/orgs/acme/projects/12 or owner/12"
+                    maxLength={300}
+                    className="h-8 text-xs font-mono"
+                  />
                 </div>
               ) : null}
 

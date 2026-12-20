@@ -85,6 +85,32 @@ function IconGlyph({ icon, className }: { icon: SpecialThreadIconId; className?:
   }
 }
 
+export function AutomatedThreadRowIcon({
+  icon,
+  isDream = false,
+  color,
+}: {
+  icon?: SpecialThreadIconId;
+  isDream?: boolean;
+  color?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex size-4 shrink-0 items-center justify-center opacity-75 group-hover:opacity-100"
+      style={color ? { color } : undefined}
+    >
+      {isDream ? (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+        </svg>
+      ) : (
+        <IconGlyph icon={icon ?? "sparkles"} className="size-3.5" />
+      )}
+    </span>
+  );
+}
+
 export function SpecialThreadBadgeIcon({
   icon,
   color = "#f59e0b",

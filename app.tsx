@@ -38,7 +38,7 @@ import { InboxPage } from "./components/inbox-page";
 import { MessageCard } from "./components/inbox-message-card";
 import { SidebarBotIcon } from "./components/sidebar-bot-icon";
 import { SidebarConversationStatus } from "./components/sidebar-conversation-status";
-import { SpecialThreadBadgeIcon } from "./components/special-thread-icon";
+import { AutomatedThreadRowIcon } from "./components/special-thread-icon";
 import { ThreadBotInfoSection } from "./components/thread-bot-badge";
 import { useInboxStore } from "./lib/inbox-store";
 import { mostRecentRootId, sortBotRoots } from "./lib/thread-order";
@@ -353,15 +353,11 @@ function ThreadTreeItem({
             }}
           >
             {threadBot ? (
-              isDream || !threadBot.icon ? (
-                <span className="flex size-3.5 shrink-0 items-center justify-center opacity-70 group-hover:opacity-100">
-                  <BotIcon avatar={threadBot.avatar} size={13} working={busy} />
-                </span>
-              ) : (
-                <span className="flex shrink-0 items-center justify-center opacity-75 group-hover:opacity-100">
-                  <SpecialThreadBadgeIcon icon={threadBot.icon} color={threadBot.avatar.color} size="sm" />
-                </span>
-              )
+              <AutomatedThreadRowIcon
+                icon={threadBot.icon}
+                isDream={isDream}
+                color={threadBot.avatar.color}
+              />
             ) : (
               <span className="flex size-4 shrink-0 items-center justify-center">
                 <SidebarConversationStatus thread={thread} />
@@ -918,15 +914,45 @@ function BotGroupRow({
                     ) : null}
                     {automatedRoots.length > 0 ? (
                       <div className={conversationRoots.length > 0 || settledRoots.length > 0 ? "mt-1.5" : ""}>
-                        <button
-                          type="button"
-                          aria-expanded={showAutomatedThreads}
-                          className="ml-[26px] flex items-center gap-1 rounded px-1 py-0.5 text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground/65 hover:bg-accent/40 hover:text-muted-foreground"
-                          onClick={() => setShowAutomatedThreads((v) => !v)}
-                        >
-                          <span>Bot auto threads</span>
-                          <span>{showAutomatedThreads ? "▾" : "▸"}</span>
-                        </button>
+                        <div className="ml-[28px] mr-1 flex items-center justify-between gap-1">
+                          <button
+                            type="button"
+                            aria-expanded={showAutomatedThreads}
+                            className="flex items-center gap-1 rounded px-1 py-0.5 text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground/65 hover:bg-accent/40 hover:text-muted-foreground"
+                            onClick={() => setShowAutomatedThreads((v) => !v)}
+                          >
+                            <span>Bot auto threads</span>
+                            <span>{showAutomatedThreads ? "▾" : "▸"}</span>
+                          </button>
+                          {!showAutomatedThreads ? (
+                            <div className="flex items-center gap-0.5">
+                              {automatedRoots.map((thread) => {
+                                const tb = threadBotByThreadId.get(thread.id);
+                                if (!tb) return null;
+                                const isDreamThread = tb.systemRole === "dream";
+                                const isSelected = thread.id === activeThreadId;
+                                return (
+                                  <button
+                                    key={thread.id}
+                                    type="button"
+                                    title={tb.name}
+                                    aria-label={`Open ${tb.name}`}
+                                    className={`group flex size-5 items-center justify-center rounded transition-colors hover:bg-accent/60 ${
+                                      isSelected ? "bg-accent" : ""
+                                    }`}
+                                    onClick={(e) => onSelectThread(thread.id, e.metaKey || e.ctrlKey)}
+                                  >
+                                    <AutomatedThreadRowIcon
+                                      icon={tb.icon}
+                                      isDream={isDreamThread}
+                                      color={tb.avatar.color}
+                                    />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
                         {showAutomatedThreads ? (
                           <ul className="mt-0.5 space-y-0.5">
                             {automatedRoots.map((thread, idx) => (

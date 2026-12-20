@@ -227,7 +227,7 @@ describe("migration, persistence, and OFF-by-default guarantees", () => {
         settledThreads: {},
         threadOrder: {},
         specialThreads: {},
-        dreamConfig: { enabled: true, providerId: "pi", model: "vllm/current", intervalMinutes: 180 },
+        dreamConfig: { enabled: true, providerId: "pi", model: "claude-sonnet-4-5", intervalMinutes: 180 },
         dreamThreadId: null,
         legacyDreamThreadId: null,
         dreamState: {
@@ -249,7 +249,7 @@ describe("migration, persistence, and OFF-by-default guarantees", () => {
     expect(store.getDreamConfig()).toEqual({
       enabled: false,
       providerId: "pi",
-      model: "vllm/current",
+      model: "claude-sonnet-4-5",
       intervalMinutes: 180,
     });
     // Existing dreamState & bindings & pins preserved

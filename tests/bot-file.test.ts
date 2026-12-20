@@ -12,13 +12,13 @@ import { analyzeMemoryDecay } from "../lib/memory-decay";
 
 describe("bot-file frontmatter and memory operations", () => {
   it("hashes project paths to 6 hex chars deterministically", () => {
-    const h1 = projectBotHash("/home/tobi/src/alpha");
-    const h2 = projectBotHash("/home/tobi/src/alpha");
-    const h3 = projectBotHash("/home/tobi/src/beta");
+    const h1 = projectBotHash("/work/alpha");
+    const h2 = projectBotHash("/work/alpha");
+    const h3 = projectBotHash("/work/beta");
     expect(h1).toMatch(/^[0-9a-f]{6}$/);
     expect(h1).toBe(h2);
     expect(h1).not.toBe(h3);
-    expect(deterministicAvatar("/home/tobi/src/alpha")).toEqual(deterministicAvatar("/home/tobi/src/alpha"));
+    expect(deterministicAvatar("/work/alpha")).toEqual(deterministicAvatar("/work/alpha"));
   });
 
   it("round-trips frontmatter and markdown memory cleanly (including Bots v2 fields)", () => {
@@ -28,7 +28,7 @@ describe("bot-file frontmatter and memory operations", () => {
       parentId: "projbot_111111",
       threadId: "thr_abc123",
       projectId: "proj_1",
-      projectPath: "/home/tobi/src/alpha",
+      projectPath: "/work/alpha",
       name: "Lander",
       role: "Lander",
       childThreads: false,

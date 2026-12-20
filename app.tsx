@@ -319,18 +319,13 @@ function ThreadTreeItem({
             onDropThread(thread.id, edge);
           }}
           onDragEnd={() => onDragEndThread?.()}
-          className={`pb-thread-row group flex items-center gap-1 rounded-md px-1.5 py-1 text-xs hover:bg-accent/50${
+          className={`pb-thread-row group flex items-center gap-1 rounded-md px-1.5 ${
+            threadBot ? "py-0.5 text-[11px]" : "py-1 text-xs"
+          } hover:bg-accent/50${
             settled ? " opacity-70 hover:opacity-100" : ""
           }${threadBot ? " pb-special-thread-row" : ""}`}
           style={{
             paddingLeft: depth === 0 ? "8px" : "6px",
-            ...(threadBot
-              ? {
-                  backgroundColor: isSelected
-                    ? undefined
-                    : `${threadBot.avatar.color ?? "#f59e0b"}12`,
-                }
-              : undefined),
           }}
           aria-current={isSelected ? "page" : undefined}
         >
@@ -359,11 +354,13 @@ function ThreadTreeItem({
           >
             {threadBot ? (
               isDream || !threadBot.icon ? (
-                <span className="flex size-4 shrink-0 items-center justify-center">
-                  <BotIcon avatar={threadBot.avatar} size={16} working={busy} />
+                <span className="flex size-3.5 shrink-0 items-center justify-center opacity-70 group-hover:opacity-100">
+                  <BotIcon avatar={threadBot.avatar} size={13} working={busy} />
                 </span>
               ) : (
-                <SpecialThreadBadgeIcon icon={threadBot.icon} color={threadBot.avatar.color} size="sm" />
+                <span className="flex shrink-0 items-center justify-center opacity-75 group-hover:opacity-100">
+                  <SpecialThreadBadgeIcon icon={threadBot.icon} color={threadBot.avatar.color} size="sm" />
+                </span>
               )
             ) : (
               <span className="flex size-4 shrink-0 items-center justify-center">
@@ -379,8 +376,10 @@ function ThreadTreeItem({
               </span>
             ) : null}
             <span
-              className={`min-w-0 flex-1 truncate text-[12px] ${
-                threadBot ? "font-semibold text-foreground" : "text-foreground"
+              className={`min-w-0 flex-1 truncate ${
+                threadBot
+                  ? `text-[11px] font-normal ${isSelected ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}`
+                  : "text-[12px] text-foreground"
               }`}
               title={
                 threadBot
@@ -390,8 +389,8 @@ function ThreadTreeItem({
             >
               {threadBot ? threadBot.name : <ThreadTitle threadId={thread.id} />}
             </span>
-            {threadBot && (busy || thread.isUnread) ? (
-              <span className="flex size-3.5 shrink-0 items-center justify-center">
+            {threadBot && (busy || (!isDream && thread.isUnread)) ? (
+              <span className="flex size-3.5 shrink-0 items-center justify-center opacity-75">
                 <SidebarConversationStatus thread={thread} />
               </span>
             ) : null}
@@ -513,6 +512,7 @@ function BotGroupRow({
 }) {
   const portalScope = usePortalScopeProps();
   const [showSettledThreads, setShowSettledThreads] = useState(false);
+  const [showAutomatedThreads, setShowAutomatedThreads] = useState(true);
   const [dragThreadId, setDragThreadId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ threadId: string; edge: "before" | "after" } | null>(null);
   const [projectDropHover, setProjectDropHover] = useState(false);
@@ -845,72 +845,117 @@ function BotGroupRow({
             <div className="px-3 py-1 text-[11px] text-muted-foreground">No conversations yet.</div>
           ) : (
             <>
-              {activeRoots.length > 0 ? (
-                <ul className="space-y-0.5">
-                  {activeRoots.map((thread, idx) => (
-                    <ThreadTreeItem
-                      key={thread.id}
-                      thread={thread}
-                      childrenByParent={childrenByParent}
-                      activeThreadId={activeThreadId}
-                      activeAncestors={activeAncestors}
-                      showHostPill={spansMultipleHosts}
-                      settled={false}
-                      threadBot={threadBotByThreadId.get(thread.id) ?? null}
-                      canReorder={activeRoots.length > 1}
-                      isFirst={idx === 0}
-                      isLast={idx === activeRoots.length - 1}
-                      dropEdge={dropTarget?.threadId === thread.id ? dropTarget.edge : null}
-                      onDragStartThread={setDragThreadId}
-                      onDragOverThread={(id, edge) => {
-                        if (dragThreadId && dragThreadId !== id) {
-                          setDropTarget({ threadId: id, edge });
-                        }
-                      }}
-                      onDropThread={handleDropThread}
-                      onDragEndThread={() => {
-                        setDragThreadId(null);
-                        setDropTarget(null);
-                      }}
-                      onMoveThread={handleMoveThread}
-                      onPromoteThreadBot={bot.kind === "project" ? onPromoteThreadBot : undefined}
-                      onEditThreadBot={onEditThreadBot}
-                      onDemoteThreadBot={onDemoteThreadBot}
-                      onToggleThreadSettle={onToggleThreadSettle}
-                      onSelect={onSelectThread}
-                    />
-                  ))}
-                </ul>
-              ) : null}
-              {settledRoots.length > 0 ? (
-                <div className={activeRoots.length > 0 ? "mt-1" : ""}>
-                  <button
-                    type="button"
-                    className="ml-[30px] flex items-center gap-1 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                    onClick={() => setShowSettledThreads((v) => !v)}
-                  >
-                    <span>{settledRoots.length} settled</span>
-                    <span>{showSettledThreads ? "▾" : "▸"}</span>
-                  </button>
-                  {showSettledThreads ? (
-                    <ul className="mt-0.5 space-y-0.5">
-                      {settledRoots.map((thread) => (
-                        <ThreadTreeItem
-                          key={thread.id}
-                          thread={thread}
-                          childrenByParent={childrenByParent}
-                          activeThreadId={activeThreadId}
-                          activeAncestors={activeAncestors}
-                          showHostPill={spansMultipleHosts}
-                          settled={true}
-                          onToggleThreadSettle={onToggleThreadSettle}
-                          onSelect={onSelectThread}
-                        />
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              ) : null}
+              {(() => {
+                const conversationRoots = activeRoots.filter((t) => !threadBotByThreadId.has(t.id));
+                const automatedRoots = activeRoots.filter((t) => threadBotByThreadId.has(t.id));
+                return (
+                  <>
+                    {conversationRoots.length > 0 ? (
+                      <ul className="space-y-0.5">
+                        {conversationRoots.map((thread, idx) => (
+                          <ThreadTreeItem
+                            key={thread.id}
+                            thread={thread}
+                            childrenByParent={childrenByParent}
+                            activeThreadId={activeThreadId}
+                            activeAncestors={activeAncestors}
+                            showHostPill={spansMultipleHosts}
+                            settled={false}
+                            threadBot={null}
+                            canReorder={conversationRoots.length > 1}
+                            isFirst={idx === 0}
+                            isLast={idx === conversationRoots.length - 1}
+                            dropEdge={dropTarget?.threadId === thread.id ? dropTarget.edge : null}
+                            onDragStartThread={setDragThreadId}
+                            onDragOverThread={(id, edge) => {
+                              if (dragThreadId && dragThreadId !== id) {
+                                setDropTarget({ threadId: id, edge });
+                              }
+                            }}
+                            onDropThread={handleDropThread}
+                            onDragEndThread={() => {
+                              setDragThreadId(null);
+                              setDropTarget(null);
+                            }}
+                            onMoveThread={handleMoveThread}
+                            onPromoteThreadBot={bot.kind === "project" ? onPromoteThreadBot : undefined}
+                            onEditThreadBot={onEditThreadBot}
+                            onDemoteThreadBot={onDemoteThreadBot}
+                            onToggleThreadSettle={onToggleThreadSettle}
+                            onSelect={onSelectThread}
+                          />
+                        ))}
+                      </ul>
+                    ) : null}
+                    {settledRoots.length > 0 ? (
+                      <div className={conversationRoots.length > 0 ? "mt-1" : ""}>
+                        <button
+                          type="button"
+                          className="ml-[30px] flex items-center gap-1 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                          onClick={() => setShowSettledThreads((v) => !v)}
+                        >
+                          <span>{settledRoots.length} settled</span>
+                          <span>{showSettledThreads ? "▾" : "▸"}</span>
+                        </button>
+                        {showSettledThreads ? (
+                          <ul className="mt-0.5 space-y-0.5">
+                            {settledRoots.map((thread) => (
+                              <ThreadTreeItem
+                                key={thread.id}
+                                thread={thread}
+                                childrenByParent={childrenByParent}
+                                activeThreadId={activeThreadId}
+                                activeAncestors={activeAncestors}
+                                showHostPill={spansMultipleHosts}
+                                settled={true}
+                                onToggleThreadSettle={onToggleThreadSettle}
+                                onSelect={onSelectThread}
+                              />
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {automatedRoots.length > 0 ? (
+                      <div className={conversationRoots.length > 0 || settledRoots.length > 0 ? "mt-1.5" : ""}>
+                        <button
+                          type="button"
+                          aria-expanded={showAutomatedThreads}
+                          className="ml-[26px] flex items-center gap-1 rounded px-1 py-0.5 text-[9.5px] font-medium uppercase tracking-wider text-muted-foreground/65 hover:bg-accent/40 hover:text-muted-foreground"
+                          onClick={() => setShowAutomatedThreads((v) => !v)}
+                        >
+                          <span>Bot auto threads</span>
+                          <span>{showAutomatedThreads ? "▾" : "▸"}</span>
+                        </button>
+                        {showAutomatedThreads ? (
+                          <ul className="mt-0.5 space-y-0.5">
+                            {automatedRoots.map((thread, idx) => (
+                              <ThreadTreeItem
+                                key={thread.id}
+                                thread={thread}
+                                childrenByParent={childrenByParent}
+                                activeThreadId={activeThreadId}
+                                activeAncestors={activeAncestors}
+                                showHostPill={spansMultipleHosts}
+                                settled={false}
+                                threadBot={threadBotByThreadId.get(thread.id) ?? null}
+                                canReorder={false}
+                                isFirst={idx === 0}
+                                isLast={idx === automatedRoots.length - 1}
+                                onPromoteThreadBot={bot.kind === "project" ? onPromoteThreadBot : undefined}
+                                onEditThreadBot={onEditThreadBot}
+                                onDemoteThreadBot={onDemoteThreadBot}
+                                onToggleThreadSettle={onToggleThreadSettle}
+                                onSelect={onSelectThread}
+                              />
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                );
+              })()}
               {childProjects && childProjects.length > 0 && renderChildProject ? (
                 <div className="mt-1 space-y-0.5">
                   {childProjects.map((child, idx) => renderChildProject(child, idx))}

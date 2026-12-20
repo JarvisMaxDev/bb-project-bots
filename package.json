@@ -7,13 +7,22 @@
     "typecheck": "tsc --noEmit",
     "build": "bb plugin build"
   },
+  "keywords": [
+    "bb-plugin",
+    "bots",
+    "memory",
+    "inbox",
+    "dream",
+    "automated-threads",
+    "coordinators"
+  ],
   "engines": {
     "bb": ">=0.47.1",
-    "bbPluginSdk": ">=0.6.79"
+    "bbPluginSdk": ">=0.6.255"
   },
   "bb": {
     "name": "Project Bots",
-    "description": "Every project gets an automatic file-backed bot; unaffiliated coordinator bots coordinate across projects by talking to other bots.",
+    "description": "Give every project a persistent bot with memory, a decision inbox, and scheduled automated threads like Dream and Reviewer.",
     "branding": {
       "icon": "./assets/bot.svg"
     },
@@ -21,6 +30,18 @@
     "app": "./app.tsx",
     "skills": [
       "skills"
+    ]
+  },
+  "bbMarketplace": {
+    "category": "tasks-and-workflows",
+    "secondaryCategories": [
+      "memory-and-context",
+      "thread-management"
+    ],
+    "screenshots": [
+      "./docs/screenshots/automated-threads.png",
+      "./docs/screenshots/inbox.png",
+      "./docs/screenshots/inline.png"
     ]
   },
   "dependencies": {

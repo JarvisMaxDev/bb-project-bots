@@ -152,6 +152,7 @@ export type AutomatedThreadDefinitionDto = z.infer<typeof automatedThreadDefinit
 
 export const automatedThreadRuntimeSummarySchema = z.object({
   threadId: id.nullable(),
+  enabledAt: z.number().nullable().optional(),
   lastSuccessAt: z.number().nullable(),
   lastAttemptAt: z.number().nullable(),
   lastWindowKey: z.string().nullable(),

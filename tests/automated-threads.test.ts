@@ -15,7 +15,7 @@ import {
   type AutomatedThreadDefinition,
 } from "../lib/automated-threads";
 import { createBotStore } from "../lib/bot-store";
-import { runAutomatedThreadsSweep } from "../lib/dream-runner";
+import { runAutomatedThreadAction, runAutomatedThreadsSweep } from "../lib/dream-runner";
 import { createProjectBotsServer } from "../server";
 
 const tempDirs: string[] = [];
@@ -52,6 +52,10 @@ describe("automated-threads policy & scheduling", () => {
     expect(isMeaningfulHumanUserTurn({ role: "assistant", preview: "Done!" }, true)).toBe(false);
     expect(isMeaningfulHumanUserTurn({ role: "user", preview: "   " }, true)).toBe(false);
     expect(isMeaningfulHumanUserTurn({ role: "user", preview: "ok" }, true)).toBe(false);
+    expect(isMeaningfulHumanUserTurn({ role: "user", preview: "thanks" }, true)).toBe(false);
+    expect(isMeaningfulHumanUserTurn({ role: "user", preview: "lgtm" }, true)).toBe(false);
+    expect(isMeaningfulHumanUserTurn({ role: "user", preview: "sounds good!" }, true)).toBe(false);
+    expect(isMeaningfulHumanUserTurn({ role: "user", preview: "okay." }, true)).toBe(false);
     expect(isMeaningfulHumanUserTurn({ role: "user", preview: "[bb message from thread:thr_123] status?" }, true)).toBe(false);
     expect(isMeaningfulHumanUserTurn({ role: "user", preview: "[bot message] Reviewer approved" }, true)).toBe(false);
     expect(isMeaningfulHumanUserTurn({ role: "user", preview: "**Bot message · Chief of Staff**" }, true)).toBe(false);
@@ -84,6 +88,23 @@ describe("automated-threads policy & scheduling", () => {
     expect(rAlready.dueNow).toBe(false);
     expect(rAlready.nextRunAt).toBe(Date.UTC(2026, 11, 21, 2, 0, 0));
     expect(rAlready.notDueReason).toContain("Already ran");
+
+    // Enabling nightly 02:00 at 15:00 must stay scheduled for tomorrow 02:00 (never fire mid-afternoon)
+    const afternoon = Date.UTC(2026, 11, 20, 15, 0, 0);
+    const rAfternoon = evaluateScheduleWindow(schedule, afternoon, null, null, afternoon);
+    expect(rAfternoon.dueNow).toBe(false);
+    expect(rAfternoon.nextRunAt).toBe(Date.UTC(2026, 11, 21, 2, 0, 0));
+
+    // Same for cron 0 2 * * * enabled at 15:00
+    const cronAfternoon = evaluateScheduleWindow(
+      { mode: "cron", localTime: "02:00", timezone: "UTC", intervalMinutes: 1440, cron: "0 2 * * *" },
+      afternoon,
+      null,
+      null,
+      afternoon,
+    );
+    expect(cronAfternoon.dueNow).toBe(false);
+    expect(cronAfternoon.nextRunAt).toBe(Date.UTC(2026, 11, 21, 2, 0, 0));
   });
 
   it("parses 5-field cron expressions and rejects invalid cron", () => {
@@ -266,6 +287,10 @@ describe("migration, persistence, and OFF-by-default guarantees", () => {
       kind: "project",
       projectId: "proj_1",
     });
+
+    // In-memory TTL enforcement: expired session returns null without reload
+    store2.registerDreamSession("thr_dream_ttl", { botId: "projbot_123", kind: "project", projectId: "proj_1" }, -1);
+    expect(store2.getDreamSession("thr_dream_ttl")).toBeNull();
 
     // Server-level guard: update_memory_state must refuse to write to a dream bot file when no session is active
     const personal = {
@@ -520,5 +545,124 @@ describe("migration, persistence, and OFF-by-default guarantees", () => {
         definitionId: "dream",
       }),
     ).rejects.toThrow(/Built-in/i);
+  });
+
+  it("serializes concurrent Dream runs for two projects under one Coordinator root without clobbering activeDreamSessions", async () => {
+    const dir = makeTempDir();
+    const pathA = join(dir, "repo-a");
+    const pathB = join(dir, "repo-b");
+    mkdirSync(pathA, { recursive: true });
+    mkdirSync(pathB, { recursive: true });
+
+    const personal: Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["get"]>> = {
+      id: "proj_personal",
+      name: "Personal",
+      kind: "personal",
+      gitRemoteUrl: null,
+      createdAt: 1,
+      updatedAt: 1,
+      sources: [],
+    };
+    const projA: Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["get"]>> = {
+      id: "proj_a",
+      name: "ProjA",
+      kind: "standard",
+      gitRemoteUrl: null,
+      createdAt: 1,
+      updatedAt: 1,
+      sources: [{ id: "src_a", projectId: "proj_a", hostId: "h1", path: pathA, type: "local_path", isDefault: true, createdAt: 1, updatedAt: 1 }],
+    };
+    const projB: Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["get"]>> = {
+      id: "proj_b",
+      name: "ProjB",
+      kind: "standard",
+      gitRemoteUrl: null,
+      createdAt: 1,
+      updatedAt: 1,
+      sources: [{ id: "src_b", projectId: "proj_b", hostId: "h1", path: pathB, type: "local_path", isDefault: true, createdAt: 1, updatedAt: 1 }],
+    };
+
+    const sharedDreamThread = makeThreadResponse({
+      id: "thr_shared_dream",
+      projectId: "proj_personal",
+      title: "🌙 Dream · Chief",
+      status: "idle",
+    });
+
+    const store = createBotStore(dir);
+    const coord = store.createCoordinatorBot({
+      name: "Chief",
+      role: "Coordinator",
+      avatar: { color: "#6366f1", shape: "round", expression: "happy", motion: "calm" },
+    });
+    const botA = store.updateProjectBot(projA, { parentId: coord.id });
+    const botB = store.updateProjectBot(projB, { parentId: coord.id });
+    store.upsertDreamBot({ rootBotId: coord.id, rootName: coord.name, threadId: sharedDreamThread.id });
+    store.setDreamConfig({ enabled: false, providerId: "pi", model: "m1", intervalMinutes: 60 });
+
+    const observedSessionTargets: Array<{ phase: string; targetBotId: string | null }> = [];
+    let activeTurnCount = 0;
+    let maxConcurrentTurns = 0;
+
+    const host = createFakePluginHost({
+      pluginId: "bb-project-bots",
+      agentSkillIds: ["project-bots", "inbox"],
+      sdk: {
+        projects: {
+          list: async (args) => (args?.includePersonal ? [projA, projB, personal] : [projA, projB]),
+          get: async ({ projectId }) => [projA, projB, personal].find((p) => p.id === projectId)!,
+        },
+        hosts: { list: async () => [] },
+        threads: {
+          list: async () => [sharedDreamThread],
+          get: async () => sharedDreamThread,
+          conversationOutline: async () => ({ items: [], maxSeq: 0 }),
+          clearContext: vi.fn(async () => ({ ok: true as const })),
+          send: vi.fn(async () => {
+            activeTurnCount++;
+            maxConcurrentTurns = Math.max(maxConcurrentTurns, activeTurnCount);
+            observedSessionTargets.push({
+              phase: "send",
+              targetBotId: store.getDreamSession(sharedDreamThread.id)?.botId ?? null,
+            });
+            return { ok: true as const, delivery: "sent" as const };
+          }),
+          wait: vi.fn(async () => {
+            await new Promise((r) => setTimeout(r, 25));
+            observedSessionTargets.push({
+              phase: "wait_end",
+              targetBotId: store.getDreamSession(sharedDreamThread.id)?.botId ?? null,
+            });
+            activeTurnCount--;
+            return {
+              matched: true as const,
+              target: { kind: "status" as const, status: "idle" as const },
+              threadId: sharedDreamThread.id,
+              status: "idle" as const,
+            };
+          }),
+        },
+      },
+    });
+
+    const [resA, resB] = await Promise.all([
+      runAutomatedThreadAction(host.bb, store, projA, "dream", "heartbeat", () => {}, { force: true, now: 1700000000000 }),
+      runAutomatedThreadAction(host.bb, store, projB, "dream", "heartbeat", () => {}, { force: true, now: 1700000000000 }),
+    ]);
+
+    expect(resA.status).toBe("completed");
+    expect(resB.status).toBe("completed");
+    // Strictly serialized: never more than 1 turn in flight on the shared root Dream thread
+    expect(maxConcurrentTurns).toBe(1);
+    // Each turn's send and wait_end saw the exact same target bot (no clobbering)
+    expect(observedSessionTargets).toEqual([
+      { phase: "send", targetBotId: botA.id },
+      { phase: "wait_end", targetBotId: botA.id },
+      { phase: "send", targetBotId: botB.id },
+      { phase: "wait_end", targetBotId: botB.id },
+    ]);
+    // Clock consistency: completedAt uses options.now
+    expect(store.getAutomatedThreadState(projA.id, "dream").lastSuccessAt).toBe(1700000000000);
+    expect(store.getAutomatedThreadState(projB.id, "dream").lastSuccessAt).toBe(1700000000000);
   });
 });

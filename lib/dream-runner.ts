@@ -10,6 +10,7 @@ import {
   type AutomatedThreadEvaluation,
   type AutomatedThreadRuntimeState,
 } from "./automated-threads";
+import { deterministicAvatar } from "./bot-file";
 import type { BotRecord, BotStore, DreamSessionTarget, ProjectSummary } from "./bot-store";
 import { analyzeMemoryDecay, formatDecaySummary, todayIsoDate } from "./memory-decay";
 import { getPersonalProjectId, listStandardProjects, type ResolvedBotTarget } from "./messaging";
@@ -503,165 +504,6 @@ export async function runDreamForBot(
   });
 }
 
-/**
- * Runs Dream Mode for a root bot's entire tree, grouped strictly by project so
- * clearContext() always fires on project switch and same-project memories are
- * supplied once per project group without leaking across projects.
- */
-export async function runDreamForRoot(
-  bb: BbPluginApi,
-  store: BotStore,
-  rootBot: BotRecord,
-  projects: ProjectSummary[],
-  publish: () => void,
-  options?: { force?: boolean; maxBots?: number },
-): Promise<DreamRunResult[]> {
-  return enqueueForRoot(rootBot.id, async () => {
-    const config = store.getDreamConfig();
-    if (!config.providerId || !config.model) return [];
-
-    const intervalMs = config.intervalMinutes * 60_000;
-    const now = Date.now();
-    const groups: Array<{ scopeKey: string; targets: ResolvedBotTarget[] }> = [];
-
-    if (rootBot.kind === "coordinator") {
-      if (rootBot.dream !== "off") {
-        groups.push({ scopeKey: `coord:${rootBot.id}`, targets: [{ kind: "coordinator", bot: rootBot }] });
-      }
-      const childProjects = projects.filter((p) => store.readProjectBot(p).parentId === rootBot.id);
-      for (const project of childProjects) {
-        const projBot = store.readProjectBot(project);
-        const groupTargets: ResolvedBotTarget[] = [];
-        if (projBot.materialized && projBot.dream !== "off") {
-          groupTargets.push({ kind: "project", bot: projBot, project });
-        }
-        const threadBots = store
-          .listThreadBotsForParent(projBot.id, { includeArchived: false, includeDream: false })
-          .filter((b) => b.dream !== "off");
-        for (const tb of threadBots) {
-          groupTargets.push({ kind: "thread", bot: tb, parentProject: project });
-        }
-        if (groupTargets.length > 0) {
-          groups.push({ scopeKey: `proj:${project.id}`, targets: groupTargets });
-        }
-      }
-    } else if (rootBot.kind === "project") {
-      const project = projects.find((p) => store.readProjectBot(p).id === rootBot.id);
-      if (project) {
-        const groupTargets: ResolvedBotTarget[] = [];
-        if (rootBot.materialized && rootBot.dream !== "off") {
-          groupTargets.push({ kind: "project", bot: rootBot, project });
-        }
-        const threadBots = store
-          .listThreadBotsForParent(rootBot.id, { includeArchived: false, includeDream: false })
-          .filter((b) => b.dream !== "off");
-        for (const tb of threadBots) {
-          groupTargets.push({ kind: "thread", bot: tb, parentProject: project });
-        }
-        if (groupTargets.length > 0) {
-          groups.push({ scopeKey: `proj:${project.id}`, targets: groupTargets });
-        }
-      }
-    }
-
-    const results: DreamRunResult[] = [];
-    const maxBots = options?.maxBots ?? Infinity;
-    let ranCount = 0;
-
-    for (const group of groups) {
-      if (ranCount >= maxBots) break;
-      let isFirstInGroup = true;
-      for (const target of group.targets) {
-        if (ranCount >= maxBots) break;
-        const state = store.getDreamState(target.bot.id);
-        if (!options?.force && state.lastDreamAt && now - state.lastDreamAt < intervalMs) {
-          continue;
-        }
-        const periodStart = options?.force
-          ? null
-          : state.lastDreamAt ?? now - intervalMs;
-        const unprocessed = await collectUnprocessed(bb, store, target, periodStart);
-        if (!options?.force) {
-          if (unprocessed.length === 0) {
-            results.push({
-              botId: target.bot.id,
-              botName: target.bot.name,
-              status: "skipped",
-              processedConversations: 0,
-              summary: "Nothing to do — no activity in this dream period.",
-            });
-            continue;
-          }
-          const sig = meetsDreamSignificanceThreshold(unprocessed);
-          if (!sig.ok) {
-            results.push({
-              botId: target.bot.id,
-              botName: target.bot.name,
-              status: "skipped",
-              processedConversations: 0,
-              summary: `Nothing to do — below significance threshold (${sig.totalNewTurns} turns, ${sig.totalNewUserTurns} user turns; need ${MIN_DREAM_NEW_TURNS}+ turns and ${MIN_DREAM_USER_TURNS}+ user turns).`,
-            });
-            continue;
-          }
-        }
-
-        try {
-          const bot =
-            target.kind === "project" ? store.ensureProjectBot(target.project).bot : target.bot;
-          // Supply same-project peer memories once at the start of the project group
-          const peerMemories = isFirstInGroup
-            ? sameProjectPeerMemoriesFor(store, target, projects)
-            : [];
-          const prompt = buildDreamPrompt(bot, unprocessed, {
-            sameProjectPeerMemories: peerMemories,
-          });
-
-          // Clear context whenever entering a new project/scope group (never between bots in the same project)
-          await runSingleDreamTurn(bb, store, rootBot, target, prompt, isFirstInGroup);
-          isFirstInGroup = false;
-
-          const seqUpdates: Record<string, number> = {};
-          for (const c of unprocessed) seqUpdates[c.threadId] = c.maxSeq;
-          const summary =
-            unprocessed.length > 0
-              ? `Processed ${unprocessed.length} conversation${unprocessed.length === 1 ? "" : "s"}.`
-              : "Pruned stale memory.";
-
-          store.updateDreamState(bot.id, {
-            lastDreamAt: Date.now(),
-            lastDreamSummary: summary,
-            lastDreamError: null,
-            processedThreadSeq: seqUpdates,
-          });
-          publish();
-
-          results.push({
-            botId: bot.id,
-            botName: bot.name,
-            status: "completed",
-            processedConversations: unprocessed.length,
-            summary,
-          });
-          ranCount++;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          store.updateDreamState(target.bot.id, { lastDreamError: message });
-          publish();
-          results.push({
-            botId: target.bot.id,
-            botName: target.bot.name,
-            status: "error",
-            processedConversations: 0,
-            summary: message,
-          });
-        }
-      }
-    }
-
-    return results;
-  });
-}
-
 export async function runDreamSweep(
   bb: BbPluginApi,
   store: BotStore,
@@ -874,6 +716,7 @@ async function createAutomatedThreadInstance(
     name: trimmedName,
     role: def.role || trimmedName,
     icon: def.icon,
+    avatar: { ...deterministicAvatar(spawned.id), color: def.color },
     soul: def.soul,
     export: def.export,
     childThreads: false,
@@ -1001,17 +844,50 @@ export async function runAutomatedThreadAction(
         bot: projBot,
         project,
       });
-      const peerMemories = sameProjectPeerMemoriesFor(store, { kind: "project", bot: projBot, project }, projects);
-      const prompt = buildDreamPrompt(projBot, unprocessed, { sameProjectPeerMemories: peerMemories, now });
-      targetThreadId = await runSingleDreamTurn(
-        bb,
-        store,
-        rootBot,
-        { kind: "project", bot: projBot, project },
-        prompt,
-        true,
-        { providerId, model, hidden: def.hidden },
-      );
+      // Serialize all Dream turns sharing a root Dream thread (prevents cross-project
+      // activeDreamSessions clobbering when sibling projects under a coordinator overlap)
+      targetThreadId = await enqueueForRoot(rootBot.id, async () => {
+        const peerMemories = sameProjectPeerMemoriesFor(store, { kind: "project", bot: projBot, project }, projects);
+        const prompt = buildDreamPrompt(projBot, unprocessed, { sameProjectPeerMemories: peerMemories, now });
+        const dreamThreadId = await runSingleDreamTurn(
+          bb,
+          store,
+          rootBot,
+          { kind: "project", bot: projBot, project },
+          prompt,
+          true,
+          { providerId, model, hidden: def.hidden },
+        );
+
+        // Also consolidate opted-in (dream: "on") child thread bots within the same project
+        const optedInThreadBots = store
+          .listThreadBotsForParent(projBot.id, { includeArchived: false, includeDream: false })
+          .filter((tb) => tb.dream === "on");
+        for (const tb of optedInThreadBots) {
+          const tbTarget: ResolvedBotTarget = { kind: "thread", bot: tb, parentProject: project };
+          const tbState = store.getDreamState(tb.id);
+          const tbUnprocessed = await collectUnprocessed(bb, store, tbTarget, tbState.lastDreamAt, {
+            processedThreadSeq: tbState.processedThreadSeq,
+            excludeAutomation: def.activity.excludeAutomation,
+          });
+          if (tbUnprocessed.length === 0) continue;
+          const tbPrompt = buildDreamPrompt(tb, tbUnprocessed, { now });
+          await runSingleDreamTurn(bb, store, rootBot, tbTarget, tbPrompt, false, {
+            providerId,
+            model,
+            hidden: def.hidden,
+          });
+          const tbSeq: Record<string, number> = {};
+          for (const c of tbUnprocessed) tbSeq[c.threadId] = c.maxSeq;
+          store.updateDreamState(tb.id, {
+            lastDreamAt: options?.now ?? Date.now(),
+            lastDreamSummary: `Processed ${tbUnprocessed.length} conversation${tbUnprocessed.length === 1 ? "" : "s"}.`,
+            lastDreamError: null,
+            processedThreadSeq: tbSeq,
+          });
+        }
+        return dreamThreadId;
+      });
     } else {
       if (!targetThreadId) {
         targetThreadId = await createAutomatedThreadInstance(bb, store, project, projBot, def, providerId, model);
@@ -1032,7 +908,7 @@ export async function runAutomatedThreadAction(
         ? `Processed ${unprocessed.length} conversation${unprocessed.length === 1 ? "" : "s"} (${meaningfulUserTurns} user turns).`
         : "Completed scheduled check-in.";
 
-    const completedAt = Date.now();
+    const completedAt = options?.now ?? Date.now();
     store.updateAutomatedThreadState(project.id, def.id, {
       threadId: targetThreadId,
       lastSuccessAt: completedAt,

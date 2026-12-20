@@ -921,6 +921,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
             definition,
             runtime: {
               threadId: runtime.threadId,
+              enabledAt: runtime.enabledAt,
               lastSuccessAt: runtime.lastSuccessAt,
               lastAttemptAt: runtime.lastAttemptAt,
               lastWindowKey: runtime.lastWindowKey,
@@ -949,6 +950,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
             definition: item.definition,
             runtime: {
               threadId: item.runtime.threadId,
+              enabledAt: item.runtime.enabledAt,
               lastSuccessAt: item.runtime.lastSuccessAt,
               lastAttemptAt: item.runtime.lastAttemptAt,
               lastWindowKey: item.runtime.lastWindowKey,

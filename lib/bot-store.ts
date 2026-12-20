@@ -217,7 +217,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
   const v2BackupPath = join(rootDir, ".state.v2.bak.json");
   const pendingStarts = new Map<string, PendingStart>();
   const pendingDreams = new Map<string, DreamSessionTarget & { createdAt: number }>();
-  const dreamSessions = new Map<string, DreamSessionTarget>();
+  const dreamSessions = new Map<string, PersistedDreamSession>();
   let stagedCompose: { botId: string; projectId: string; expiresAt: number } | null = null;
 
   function ensureDirs(): void {
@@ -303,6 +303,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
           const st = rawSt as Partial<AutomatedThreadRuntimeState>;
           projectMap[defId] = {
             threadId: typeof st.threadId === "string" && st.threadId ? st.threadId : null,
+            enabledAt: typeof st.enabledAt === "number" ? st.enabledAt : null,
             lastSuccessAt: typeof st.lastSuccessAt === "number" ? st.lastSuccessAt : null,
             lastAttemptAt: typeof st.lastAttemptAt === "number" ? st.lastAttemptAt : null,
             lastWindowKey: typeof st.lastWindowKey === "string" ? st.lastWindowKey : null,
@@ -1316,27 +1317,37 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
   }
 
   function registerDreamSession(threadId: string, target: DreamSessionTarget, ttlMs = 15 * 60_000): void {
-    dreamSessions.set(threadId, target);
-    const state = loadState();
-    state.activeDreamSessions[threadId] = {
+    const entry: PersistedDreamSession = {
       ...target,
       expiresAt: Date.now() + ttlMs,
     };
+    dreamSessions.set(threadId, entry);
+    const state = loadState();
+    state.activeDreamSessions[threadId] = entry;
     saveState(state);
   }
 
   function getDreamSession(threadId: string): DreamSessionTarget | null {
+    const now = Date.now();
     const mem = dreamSessions.get(threadId);
-    if (mem) return mem;
+    if (mem) {
+      if (mem.expiresAt > now) {
+        return {
+          botId: mem.botId,
+          kind: mem.kind,
+          ...(mem.projectId ? { projectId: mem.projectId } : {}),
+        };
+      }
+      dreamSessions.delete(threadId);
+    }
     const persisted = loadState().activeDreamSessions[threadId];
-    if (!persisted || persisted.expiresAt <= Date.now()) return null;
-    const target: DreamSessionTarget = {
+    if (!persisted || persisted.expiresAt <= now) return null;
+    dreamSessions.set(threadId, persisted);
+    return {
       botId: persisted.botId,
       kind: persisted.kind,
       ...(persisted.projectId ? { projectId: persisted.projectId } : {}),
     };
-    dreamSessions.set(threadId, target);
-    return target;
   }
 
   function clearDreamSession(threadId: string): void {
@@ -1369,12 +1380,32 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const state = loadState();
     const existing = state.automatedThreads[projectId] ?? [];
     const idx = existing.findIndex((d) => d.id === normalized.id);
+    const prevDef = idx >= 0 ? existing[idx] : undefined;
+    const wasActiveHeartbeat = Boolean(prevDef?.enabled && prevDef?.heartbeat);
+    const isActiveHeartbeat = normalized.enabled && normalized.heartbeat;
     if (idx >= 0) {
       existing[idx] = normalized;
     } else {
       existing.push(normalized);
     }
     state.automatedThreads[projectId] = existing;
+
+    // Record enabledAt when transitioning into active heartbeat so nightly/cron
+    // schedules wait for the next scheduled fire time rather than firing immediately.
+    if (!wasActiveHeartbeat && isActiveHeartbeat) {
+      if (!state.automatedThreadStates[projectId]) state.automatedThreadStates[projectId] = {};
+      const prevSt = state.automatedThreadStates[projectId]![normalized.id] ?? emptyAutomatedRuntimeState();
+      state.automatedThreadStates[projectId]![normalized.id] = {
+        ...prevSt,
+        enabledAt: Date.now(),
+      };
+    } else if (!isActiveHeartbeat && state.automatedThreadStates[projectId]?.[normalized.id]) {
+      state.automatedThreadStates[projectId]![normalized.id] = {
+        ...state.automatedThreadStates[projectId]![normalized.id]!,
+        enabledAt: null,
+      };
+    }
+
     saveState(state);
     return mergeProjectAutomatedDefinitions(existing).find((d) => d.id === normalized.id) ?? normalized;
   }
@@ -1414,6 +1445,7 @@ export function createBotStore(rootDir: string = defaultRootDir()) {
     const prev = state.automatedThreadStates[projectId]![definitionId] ?? emptyAutomatedRuntimeState();
     const next: AutomatedThreadRuntimeState = {
       threadId: patch.threadId !== undefined ? patch.threadId : prev.threadId,
+      enabledAt: patch.enabledAt !== undefined ? patch.enabledAt : prev.enabledAt,
       lastSuccessAt: patch.lastSuccessAt !== undefined ? patch.lastSuccessAt : prev.lastSuccessAt,
       lastAttemptAt: patch.lastAttemptAt !== undefined ? patch.lastAttemptAt : prev.lastAttemptAt,
       lastWindowKey: patch.lastWindowKey !== undefined ? patch.lastWindowKey : prev.lastWindowKey,

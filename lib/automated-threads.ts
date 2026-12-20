@@ -67,6 +67,7 @@ export type AutomatedThreadInFlight = {
 
 export type AutomatedThreadRuntimeState = {
   threadId: string | null;
+  enabledAt: number | null;
   lastSuccessAt: number | null;
   lastAttemptAt: number | null;
   lastWindowKey: string | null;
@@ -115,6 +116,7 @@ export function systemTimezone(): string {
 export function emptyAutomatedRuntimeState(): AutomatedThreadRuntimeState {
   return {
     threadId: null,
+    enabledAt: null,
     lastSuccessAt: null,
     lastAttemptAt: null,
     lastWindowKey: null,
@@ -355,7 +357,7 @@ export function isMeaningfulHumanUserTurn(
       if (pattern.test(trimmed)) return false;
     }
   }
-  if (trimmed.length < 4 && TRIVIAL_ACK_PATTERN.test(trimmed)) {
+  if (TRIVIAL_ACK_PATTERN.test(trimmed)) {
     return false;
   }
   return true;
@@ -579,11 +581,14 @@ function evaluateCronWindow(
   return { valid: true, currentWindowKey, currentWindowAt, nextRunAt };
 }
 
+const SCHEDULE_CATCHUP_WINDOW_MS = 60 * 60_000;
+
 export function evaluateScheduleWindow(
   schedule: AutomatedThreadSchedule,
   now: number,
   lastSuccessAt: number | null,
   lastWindowKey: string | null,
+  enabledAt: number | null = null,
 ): {
   valid: boolean;
   dueNow: boolean;
@@ -618,6 +623,17 @@ export function evaluateScheduleWindow(
           windowKey: todayKey,
           nextRunAt: tomorrowFire,
           notDueReason: `Already ran in tonight's ${pad2(hour)}:${pad2(minute)} window.`,
+        };
+      }
+      const enabledAfterTodayFire = enabledAt !== null && enabledAt > todayFire;
+      const pastCatchupGrace = lastSuccessAt === null && now - todayFire > SCHEDULE_CATCHUP_WINDOW_MS;
+      if (enabledAfterTodayFire || pastCatchupGrace) {
+        return {
+          valid: true,
+          dueNow: false,
+          windowKey: todayKey,
+          nextRunAt: tomorrowFire,
+          notDueReason: `Scheduled nightly at ${pad2(hour)}:${pad2(minute)} local time.`,
         };
       }
       return {
@@ -695,7 +711,9 @@ export function evaluateScheduleWindow(
   if (cronEval.currentWindowKey && cronEval.currentWindowAt !== null) {
     const alreadyRanWindow = lastWindowKey === cronEval.currentWindowKey;
     const ranAfterFire = lastSuccessAt !== null && lastSuccessAt >= cronEval.currentWindowAt;
-    if (!alreadyRanWindow && !ranAfterFire) {
+    const enabledAfterFire = enabledAt !== null && enabledAt > cronEval.currentWindowAt;
+    const pastCatchupGrace = lastSuccessAt === null && now - cronEval.currentWindowAt > SCHEDULE_CATCHUP_WINDOW_MS;
+    if (!alreadyRanWindow && !ranAfterFire && !enabledAfterFire && !pastCatchupGrace) {
       return {
         valid: true,
         dueNow: true,
@@ -841,6 +859,7 @@ export function evaluateAutomatedThread(
     ctx.now,
     runtime.lastSuccessAt,
     runtime.lastWindowKey,
+    runtime.enabledAt,
   );
   if (!sched.valid) {
     return {

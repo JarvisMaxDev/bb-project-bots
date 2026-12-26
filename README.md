@@ -104,7 +104,7 @@ Promote any thread of a project bot to a **Thread bot** (`~/.bb/project-bots/thr
 ### Sidebar
 
 - Bots are pinned first, then sorted by most recent activity.
-- Turn on *Keep sidebar order fixed* to stop activity from moving rows. Bots stay where you put them with *Move up / down* in their context menu, pinned conversations stay at the top of their bot, and new conversations appear right below them.
+- Turn on *Keep sidebar order fixed* to stop activity from moving rows. Bots stay where you put them by dragging them or with *Move up / down* in their context menu, pinned conversations stay at the top of their bot, and new conversations appear right below them.
 - Conversations nest under their bot, with animated status icons: working, waiting for input, error, unread or read.
 - Drag a thread to reorder it, or use *Move to top / up / down* in its context menu. New conversations always appear above your saved order.
 - **Personal chats** sit in a collapsible *Chats* section at the bottom.

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { rpcContract } from "../contract";
 import { NOW, projectBots, projects, threads } from "../scripts/screenshots/fixtures";
@@ -71,5 +71,15 @@ it("keeps rows in place and moves bots from their context menu when the order is
   fireEvent.contextMenu(screen.getByText("Beta"));
   expect(screen.queryByText("Move down")).toBeNull();
   fireEvent.click(await screen.findByText("Move up"));
+  await waitFor(() => expect(botNames()).toEqual(["Beta", "Alpha"]));
+});
+
+it("reorders bots by dragging when the order is fixed", async () => {
+  await sidebar(true);
+  const bot = (name: string) => screen.getByText(name).closest("[draggable]")!;
+  const dataTransfer = { setData: vi.fn(), getData: () => bots[1]!.id, types: ["application/x-pb-project-bot"] };
+  fireEvent.dragStart(bot("Beta"), { dataTransfer });
+  // jsdom has no layout, so a negative position is the upper half of the row.
+  fireEvent(bot("Alpha"), Object.assign(createEvent.drop(bot("Alpha"), { dataTransfer }), { clientY: -1 }));
   await waitFor(() => expect(botNames()).toEqual(["Beta", "Alpha"]));
 });

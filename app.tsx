@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   definePluginApp,
@@ -447,6 +447,21 @@ function formatRelativeProjectPath(path: string | undefined): string | null {
   return homeRelative;
 }
 
+type BotReorder = {
+  /** True while a bot from the same group is dragged over the list. */
+  canDrop: boolean;
+  dropEdge: "before" | "after" | null;
+  onDragStart: () => void;
+  onDragOver: (edge: "before" | "after" | null) => void;
+  onDrop: (edge: "before" | "after") => void;
+  onDragEnd: () => void;
+};
+
+function dragEdge(e: DragEvent<HTMLElement>): "before" | "after" {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+}
+
 function BotGroupRow({
   bot,
   hostName,
@@ -475,6 +490,7 @@ function BotGroupRow({
   onTogglePin,
   onMoveUp,
   onMoveDown,
+  reorder,
   onAutomatedThreads,
   onDreamNow,
   onEditBot,
@@ -508,6 +524,7 @@ function BotGroupRow({
   onTogglePin: () => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
+  reorder?: BotReorder;
   onAutomatedThreads?: () => void;
   onDreamNow?: () => void;
   onEditBot: () => void;
@@ -680,16 +697,44 @@ function BotGroupRow({
       : [relPath, hostName].filter(Boolean).join(" · ") || "Project Bot";
 
   return (
-    <div className="mb-0.5">
+    <div
+      className="relative mb-0.5"
+      onDragOver={(e) => {
+        if (!reorder?.canDrop) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        reorder.onDragOver(dragEdge(e));
+      }}
+      onDragLeave={(e) => {
+        if (reorder?.dropEdge && !e.currentTarget.contains(e.relatedTarget as Node | null)) reorder.onDragOver(null);
+      }}
+      onDrop={(e) => {
+        if (!reorder?.canDrop) return;
+        e.preventDefault();
+        e.stopPropagation();
+        reorder.onDrop(dragEdge(e));
+      }}
+    >
+      {reorder?.dropEdge ? (
+        <div
+          className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary ${
+            reorder.dropEdge === "before" ? "top-0" : "bottom-0"
+          }`}
+        />
+      ) : null}
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
-            draggable={bot.kind === "project"}
+            draggable={bot.kind === "project" || reorder !== undefined}
             onDragStart={(e) => {
-              if (bot.kind !== "project") return;
+              if (bot.kind !== "project" && !reorder) return;
               e.dataTransfer.effectAllowed = "move";
-              e.dataTransfer.setData("application/x-pb-project-bot", bot.id);
+              // Only project bots can be adopted by a coordinator.
+              e.dataTransfer.setData(bot.kind === "project" ? "application/x-pb-project-bot" : "text/plain", bot.id);
+              reorder?.onDragStart();
             }}
+            onDragEnd={() => reorder?.onDragEnd()}
             onDragOver={(e) => {
               if (!onDropProjectBot || !e.dataTransfer.types.includes("application/x-pb-project-bot")) return;
               e.preventDefault();
@@ -1074,6 +1119,8 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
   const [editor, setEditor] = useState<BotEditorTarget | null>(null);
   const [automatedDialogProjectId, setAutomatedDialogProjectId] = useState<string | null>(null);
   const [projectsDropHover, setProjectsDropHover] = useState(false);
+  const [dragBotId, setDragBotId] = useState<string | null>(null);
+  const [botDropTarget, setBotDropTarget] = useState<{ botId: string; edge: "before" | "after" } | null>(null);
 
   // Refresh when BB's project catalog changes
   const projectCatalogKey = JSON.stringify(sidebar.projects.map((p) => [p.id, p.name, p.isPersonal]));
@@ -1363,22 +1410,40 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
 
   // `visible` holds the rows on screen; `siblings` also includes folded ones, so
   // saving a move never drops their position.
-  const botMoves = (bot: BotRecordDto, visible: BotRecordDto[], siblings: BotRecordDto[]) => {
+  const botPlacement = (bot: BotRecordDto, visible: BotRecordDto[], siblings: BotRecordDto[]) => {
     if (!settings.keepSidebarOrder || normalizedFilter) return {};
     const group = visible.filter((b) => pinnedSet.has(b.id) === pinnedSet.has(bot.id));
     const idx = group.findIndex((b) => b.id === bot.id);
-    const moveNextTo = (target: BotRecordDto | undefined, offset: 0 | 1) => {
-      if (idx === -1 || !target) return undefined;
-      return () => {
-        const botIds = siblings.map((b) => b.id).filter((id) => id !== bot.id);
-        botIds.splice(botIds.indexOf(target.id) + offset, 0, bot.id);
-        void rpc
-          .call("bot_reorder", { botIds })
-          .then(() => void refresh())
-          .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
-      };
+    const place = (botId: string, edge: "before" | "after", targetId: string) => {
+      const botIds = siblings.map((b) => b.id).filter((id) => id !== botId);
+      botIds.splice(botIds.indexOf(targetId) + (edge === "after" ? 1 : 0), 0, botId);
+      void rpc
+        .call("bot_reorder", { botIds })
+        .then(() => void refresh())
+        .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
     };
-    return { onMoveUp: moveNextTo(group[idx - 1], 0), onMoveDown: moveNextTo(group[idx + 1], 1) };
+    const prev = group[idx - 1];
+    const next = group[idx + 1];
+    const endDrag = () => {
+      setDragBotId(null);
+      setBotDropTarget(null);
+    };
+    const reorder: BotReorder = {
+      canDrop: dragBotId !== null && dragBotId !== bot.id && group.some((b) => b.id === dragBotId),
+      dropEdge: botDropTarget?.botId === bot.id ? botDropTarget.edge : null,
+      onDragStart: () => setDragBotId(bot.id),
+      onDragOver: (edge) => setBotDropTarget(edge ? { botId: bot.id, edge } : null),
+      onDrop: (edge) => {
+        if (dragBotId) place(dragBotId, edge, bot.id);
+        endDrag();
+      },
+      onDragEnd: endDrag,
+    };
+    return {
+      onMoveUp: prev ? () => place(bot.id, "before", prev.id) : undefined,
+      onMoveDown: next ? () => place(bot.id, "after", next.id) : undefined,
+      reorder,
+    };
   };
 
   const handleToggleThreadSettle = (threadId: string, currentlySettled: boolean) => {
@@ -1512,7 +1577,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
       onOpenBot={() => openBot(bot)}
       onNewChat={() => openNewChat(bot)}
       onTogglePin={() => handleTogglePin(bot)}
-      {...botMoves(bot, visible, siblings)}
+      {...botPlacement(bot, visible, siblings)}
       onAutomatedThreads={bot.projectId ? () => setAutomatedDialogProjectId(bot.projectId!) : undefined}
       onEditBot={() => setEditor({ mode: "edit", bot })}
       onSelectThread={handleSelectThread}
@@ -1673,7 +1738,7 @@ function ProjectBotsSidebar({ activeThreadId, onNavigate }: PluginThreadListProp
                   onOpenBot={() => openBot(bot)}
                   onNewChat={() => openNewChat(bot)}
                   onTogglePin={() => handleTogglePin(bot)}
-                  {...botMoves(bot, filteredCoordinators, filteredCoordinators)}
+                  {...botPlacement(bot, filteredCoordinators, filteredCoordinators)}
                   onDreamNow={() => handleDreamNow(bot)}
                   onEditBot={() => setEditor({ mode: "edit", bot })}
                   onDeleteBot={() => {

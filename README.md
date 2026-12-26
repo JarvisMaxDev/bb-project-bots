@@ -6,6 +6,21 @@ A BB plugin that gives every project its own bot, adds coordinator bots that wor
   <img src="docs/screenshots/sidebar.png" alt="Project Bots sidebar with a coordinator, project bots, Special threads, and an Inbox badge" width="320">
 </p>
 
+## About this branch
+
+`release` in this fork is [upstream v1.0.1](https://github.com/tobi/bb-project-bots) plus changes that are waiting for review upstream:
+
+- Coordinators without a project can be saved ([#1](https://github.com/tobi/bb-project-bots/pull/1)).
+- Settled conversations stay in place when selected ([#2](https://github.com/tobi/bb-project-bots/pull/2)).
+- Bot messages can start a new conversation ([#3](https://github.com/tobi/bb-project-bots/pull/3)).
+- Bot messages skip conversations whose workspace is gone ([#4](https://github.com/tobi/bb-project-bots/pull/4)).
+- The *Keep sidebar order fixed* setting.
+
+```bash
+bb plugin install git:https://github.com/JarvisMaxDev/bb-project-bots.git@release
+bb plugin config bb-project-bots set keepSidebarOrder true
+```
+
 ## What you get
 
 | | |

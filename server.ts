@@ -51,7 +51,7 @@ export function createProjectBotsServer(options?: { rootDir?: string }) {
         type: "boolean",
         label: "Keep sidebar order fixed",
         description:
-          "Keep bots and conversations in place instead of sorting them by recent activity. Pinned conversations stay at the top of their bot, and bots can be moved up or down from their context menu. Off by default.",
+          "Keep bots and conversations in place instead of sorting them by recent activity. Pinned conversations stay at the top of their bot, and bots can be dragged or moved up and down from their context menu. Off by default.",
         default: false,
       },
       autoSettle: {

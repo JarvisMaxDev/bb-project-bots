@@ -14,12 +14,14 @@ A BB plugin that gives every project its own bot, adds coordinator bots that wor
 - Settled conversations stay in place when selected ([#2](https://github.com/tobi/bb-project-bots/pull/2)).
 - Bot messages can start a new conversation ([#3](https://github.com/tobi/bb-project-bots/pull/3)).
 - Bot messages skip conversations whose workspace is gone ([#4](https://github.com/tobi/bb-project-bots/pull/4)).
-- The *Keep sidebar order fixed* setting.
+- The *Keep sidebar order fixed* setting ([#5](https://github.com/tobi/bb-project-bots/pull/5)).
 
 ```bash
 bb plugin install git:https://github.com/JarvisMaxDev/bb-project-bots.git@release
 bb plugin config bb-project-bots set keepSidebarOrder true
 ```
+
+Later updates to the branch: `bb plugin update bb-project-bots`.
 
 ## What you get
 
